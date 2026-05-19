@@ -658,7 +658,7 @@
         </div>
         <div class="ap-stat">
           <div class="ap-stat-num" id="tauDisplay">—</div>
-          <div class="ap-stat-label">τ (time const)</div>
+          <div class="ap-stat-label">t₉₉ ≈ 5τ</div>
         </div>
       </div>
     </div>
@@ -1004,11 +1004,10 @@ function thermalTau() {
 function updateTauDisplay() {
   const tau = thermalTau();
   if (!tau || !isFinite(tau)) { elTauDisp.textContent = '—'; return; }
-  const sug = (5 * tau).toFixed(tau < 1 ? 3 : tau < 10 ? 2 : 1);
-  elTauDisp.title = `Thermal time constant τ = L²/(ζ₁²·α). Run ≥ 5τ (${sug} s) for 99% convergence.`;
-  elTauDisp.textContent = tau < 1 ? tau.toExponential(2) + ' s'
-                        : tau < 100 ? tau.toFixed(1) + ' s'
-                        : tau.toFixed(0) + ' s';
+  const t99 = 5 * tau;
+  const fmt = v => v < 1 ? v.toExponential(2) + ' s' : v < 100 ? v.toFixed(1) + ' s' : v.toFixed(0) + ' s';
+  elTauDisp.title = `1st-mode time constant τ = L²/(ζ₁²·α) = ${fmt(tau)}. t₉₉ ≈ 5τ is the time for 99% convergence to steady state (Dirichlet outer BC).`;
+  elTauDisp.textContent = fmt(t99);
 }
 
 function coordLabel() {
