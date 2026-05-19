@@ -528,7 +528,7 @@
       <div class="ctrl-group">
         <div class="ctrl-group-label">Data Export</div>
         <div class="ctrl-row">
-          <span class="ctrl-label-txt">Mode</span>
+          <span class="ctrl-label-txt">Time mode</span>
           <select class="ctrl-select" id="exportMode" style="flex:1">
             <option value="current">Current snapshot</option>
             <option value="frames">All frames</option>
@@ -536,9 +536,14 @@
           </select>
         </div>
         <div class="ctrl-row" id="exportIntervalRow" style="display:none">
-          <span class="ctrl-label-txt">Interval</span>
+          <span class="ctrl-label-txt">Δt export</span>
           <input type="number" class="ctrl-num" id="exportInterval" value="1" step="0.1" min="0.001">
           <span class="ctrl-unit">s</span>
+        </div>
+        <div class="ctrl-row">
+          <span class="ctrl-label-txt">Δx export</span>
+          <input type="number" class="ctrl-num" id="exportDx" value="0" step="0.1" min="0" title="Spatial sampling interval (mm). 0 = all nodes.">
+          <span class="ctrl-unit">mm</span>
         </div>
         <div class="ctrl-note" id="exportCountNote">—</div>
       </div>
@@ -750,6 +755,7 @@ const elBtnExport     = document.getElementById('btnExportCSV');
 const elExportMode    = document.getElementById('exportMode');
 const elExportItvRow  = document.getElementById('exportIntervalRow');
 const elExportItv     = document.getElementById('exportInterval');
+const elExportDx      = document.getElementById('exportDx');
 const elExportCount   = document.getElementById('exportCountNote');
 const elStatusDot   = document.getElementById('statusDot');
 const elStatusLbl   = document.getElementById('statusLabel');
@@ -1936,6 +1942,26 @@ function csvMetaHeader() {
   return m;
 }
 
+function getSpatialIndices() {
+  if (!grid) return [];
+  const dxExp = parseFloat(elExportDx.value) || 0;
+  if (dxExp <= 0) return Array.from({length: N}, (_, i) => i);
+  const indices = [];
+  const x0 = grid[0], xMax = grid[N - 1];
+  let k = 0;
+  while (x0 + k * dxExp <= xMax + 1e-10) {
+    const target = x0 + k * dxExp;
+    let best = 0, bestDist = Math.abs(grid[0] - target);
+    for (let i = 1; i < N; i++) {
+      const d = Math.abs(grid[i] - target);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    if (indices.length === 0 || indices[indices.length - 1] !== best) indices.push(best);
+    k++;
+  }
+  return indices;
+}
+
 function csvCaptureSnapshot() {
   if (!T || !grid) return;
   csvBuffer.push({ t: simTime, T: T.slice(), Q: computeFlux(T) });
@@ -1944,12 +1970,13 @@ function csvCaptureSnapshot() {
 
 function updateExportCount() {
   const mode = elExportMode.value;
+  const xn = getSpatialIndices().length;
   if (mode === 'current') {
-    elExportCount.textContent = 'Exports the current frame on click.';
+    elExportCount.textContent = `Exports current frame (${xn} spatial nodes) on click.`;
   } else {
     const n = csvBuffer.length;
     elExportCount.textContent = n === 0 ? 'No snapshots yet — run the simulation.'
-      : `${n} snapshot${n===1?'':'s'} collected (${(n * N * 2 * 8 / 1024).toFixed(0)} KB est.)`;
+      : `${n} snapshot${n===1?'':'s'} × ${xn} nodes (${(n * xn * 2 * 8 / 1024).toFixed(0)} KB est.)`;
   }
 }
 
@@ -1960,15 +1987,16 @@ function exportCSV() {
              : coordSys === 'cartesian' ? 'x_mm' : 'r_mm';
   const meta = csvMetaHeader();
 
+  const xi = getSpatialIndices();
+
   if (mode === 'current') {
-    // Single snapshot — original behaviour
     const Q   = computeFlux(T);
     const Qss = showSS && Tss ? computeFlux(Tss) : null;
     let header = `${xLbl},T_C,q_W_per_mm2`;
     if (Tss) header += ',T_ss_C,q_ss_W_per_mm2';
     header += '\n';
     const rows = [];
-    for (let i = 0; i < N; i++) {
+    for (const i of xi) {
       let row = `${grid[i].toPrecision(8)},${T[i].toPrecision(8)},${Q[i].toPrecision(8)}`;
       if (Tss) row += `,${Tss[i].toPrecision(8)},${Qss[i].toPrecision(8)}`;
       rows.push(row);
@@ -1977,12 +2005,11 @@ function exportCSV() {
                     `thermal_t${simTime.toPrecision(4)}s.csv`);
 
   } else {
-    // Multi-snapshot (frames or interval)
     if (csvBuffer.length === 0) { updateExportCount(); return; }
     const header = `t_s,${xLbl},T_C,q_W_per_mm2\n`;
     const rows = [];
     for (const snap of csvBuffer) {
-      for (let i = 0; i < N; i++) {
+      for (const i of xi) {
         rows.push(`${snap.t.toPrecision(8)},${grid[i].toPrecision(8)},${snap.T[i].toPrecision(8)},${snap.Q[i].toPrecision(8)}`);
       }
     }
@@ -2143,6 +2170,7 @@ elExportMode.addEventListener('change', () => {
   updateExportCount();
 });
 elExportItv.addEventListener('input', updateExportCount);
+elExportDx.addEventListener('input', updateExportCount);
 
 function onCoordChange() {
   readUI(); enforceBCs(); updateGeomRows(); buildGrid(); initT();
