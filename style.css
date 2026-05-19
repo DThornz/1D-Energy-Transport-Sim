@@ -154,6 +154,11 @@ body.dark-mode .katex{color:inherit}
 .kbd-hint{font-size:.68em;color:var(--dimmer);font-family:var(--mono);margin-top:6px;line-height:1.6}
 .kbd-hint kbd{background:var(--bg4);border:1px solid var(--border2);border-radius:3px;padding:0 4px;font-size:.9em;color:var(--muted)}
 
+/* Preset buttons */
+.preset-grid{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:2px}
+.btn-preset{padding:5px 6px;border-radius:6px;border:1px solid var(--border2);background:var(--bg4);color:var(--muted);font-size:.71em;font-weight:500;cursor:pointer;transition:all .15s;font-family:var(--sans);text-align:center;line-height:1.2}
+.btn-preset:hover{color:var(--teal);border-color:var(--teal);background:var(--teal-light)}
+
 /* Plots panel */
 .sim-plots{display:flex;flex-direction:column;background:var(--bg2);overflow:hidden;min-width:0}
 .sim-canvas-wrap{flex:1;position:relative;min-height:0;overflow:hidden}

@@ -298,6 +298,19 @@
     <!-- ── Controls ── -->
     <div class="sim-controls">
 
+      <!-- Presets -->
+      <div class="ctrl-group">
+        <div class="ctrl-group-label">Presets</div>
+        <div class="preset-grid">
+          <button class="btn-preset" data-preset="hotcold">Hot / Cold Walls</button>
+          <button class="btn-preset" data-preset="insulated">Insulated + Source</button>
+          <button class="btn-preset" data-preset="convective">Convective Cooling</button>
+          <button class="btn-preset" data-preset="cylinder">Solid Cylinder</button>
+          <button class="btn-preset" data-preset="hollow">Hollow Cylinder</button>
+          <button class="btn-preset" data-preset="sphere">Sphere + Convection</button>
+        </div>
+      </div>
+
       <!-- Coordinate System -->
       <div class="ctrl-group">
         <div class="ctrl-group-label">Coordinate System</div>
@@ -1740,6 +1753,129 @@ function drawFluxPlot() {
     fluxCtx.setLineDash([]); fluxCtx.fillStyle = clr.title; fluxCtx.fillText('SS Flux', lx+22, ly+14);
   }
 }
+
+// ── Presets ──────────────────────────────────────────────
+const PRESETS = {
+  hotcold: {
+    label: 'Hot / Cold Walls',
+    coord: 'cartesian', cylMode: 'radial', radialFill: 'solid', rInner: 10,
+    L: 100, N: 51,
+    matMode: 'krhocp', k: 0.2, rho: 0.008, cp: 0.5,
+    bcLType: 'dirichlet', bcLVal: 100, bcLTinf: 20,
+    bcRType: 'dirichlet', bcRVal: 20,  bcRTinf: 20,
+    T0: 25, srcS: 0, tTotal: 10, dt: 0.001,
+  },
+  insulated: {
+    label: 'Insulated + Source',
+    coord: 'cartesian', cylMode: 'radial', radialFill: 'solid', rInner: 10,
+    L: 100, N: 51,
+    matMode: 'krhocp', k: 0.2, rho: 0.008, cp: 0.5,
+    bcLType: 'neumann', bcLVal: 0,   bcLTinf: 20,
+    bcRType: 'neumann', bcRVal: 0,   bcRTinf: 20,
+    T0: 25, srcS: 50, tTotal: 5, dt: 0.0005,
+  },
+  convective: {
+    label: 'Convective Cooling',
+    coord: 'cartesian', cylMode: 'radial', radialFill: 'solid', rInner: 10,
+    L: 100, N: 51,
+    matMode: 'krhocp', k: 0.2, rho: 0.008, cp: 0.5,
+    bcLType: 'dirichlet', bcLVal: 200, bcLTinf: 20,
+    bcRType: 'robin',     bcRVal: 0.005, bcRTinf: 20,
+    T0: 200, srcS: 0, tTotal: 20, dt: 0.001,
+  },
+  cylinder: {
+    label: 'Solid Cylinder',
+    coord: 'cylindrical', cylMode: 'radial', radialFill: 'solid', rInner: 10,
+    L: 50, N: 51,
+    matMode: 'krhocp', k: 0.2, rho: 0.008, cp: 0.5,
+    bcLType: 'dirichlet', bcLVal: 100, bcLTinf: 20,
+    bcRType: 'dirichlet', bcRVal: 20,  bcRTinf: 20,
+    T0: 25, srcS: 10, tTotal: 10, dt: 0.0005,
+  },
+  hollow: {
+    label: 'Hollow Cylinder',
+    coord: 'cylindrical', cylMode: 'radial', radialFill: 'annular', rInner: 20,
+    L: 100, N: 51,
+    matMode: 'krhocp', k: 0.2, rho: 0.008, cp: 0.5,
+    bcLType: 'dirichlet', bcLVal: 200, bcLTinf: 20,
+    bcRType: 'dirichlet', bcRVal: 20,  bcRTinf: 20,
+    T0: 100, srcS: 0, tTotal: 10, dt: 0.0005,
+  },
+  sphere: {
+    label: 'Sphere + Convection',
+    coord: 'spherical', cylMode: 'radial', radialFill: 'solid', rInner: 10,
+    L: 50, N: 51,
+    matMode: 'krhocp', k: 0.2, rho: 0.008, cp: 0.5,
+    bcLType: 'dirichlet', bcLVal: 100, bcLTinf: 20,
+    bcRType: 'robin',     bcRVal: 0.003, bcRTinf: 20,
+    T0: 100, srcS: 5, tTotal: 20, dt: 0.0002,
+  },
+};
+
+function loadPreset(key) {
+  const p = PRESETS[key];
+  if (!p) return;
+
+  // Stop any running sim
+  if (running) { running = false; if (rafId) { cancelAnimationFrame(rafId); rafId = null; } }
+
+  // Coordinate system
+  elCoord.value = p.coord;
+  elCylMode.value = p.cylMode;
+  elRadialFill.value = p.radialFill;
+  document.getElementById('rInner').value = p.rInner;
+
+  // Domain & grid
+  document.getElementById('domainLength').value   = p.L;
+  document.getElementById('numGridPoints').value  = p.N;
+
+  // Material
+  elMatMode.value = p.matMode;
+  document.getElementById('kCond').value  = p.k;
+  document.getElementById('rho').value    = p.rho;
+  document.getElementById('cp').value     = p.cp;
+
+  // BCs
+  document.getElementById('bcLeftType').value  = p.bcLType;
+  document.getElementById('bcLeftValue').value = p.bcLVal;
+  document.getElementById('bcLeftTinf').value  = p.bcLTinf;
+  document.getElementById('bcRightType').value  = p.bcRType;
+  document.getElementById('bcRightValue').value = p.bcRVal;
+  document.getElementById('bcRightTinf').value  = p.bcRTinf;
+
+  // IC / Source / Time
+  document.getElementById('initialTemp').value = p.T0;
+  document.getElementById('sourceS').value     = p.srcS;
+  document.getElementById('totalTime').value   = p.tTotal;
+  document.getElementById('dtInput').value     = p.dt;
+
+  // Re-derive all state from the now-updated inputs
+  readUI();
+  enforceBCs();
+  updateGeomRows();
+  updateMatMode();
+  updateAlphaComp();
+  buildGrid();
+  initT();
+  hmInit();
+  yMinOvr = null; yMaxOvr = null;
+  showSS = false; Tss = null;
+  elBtnSS.classList.remove('active');
+  simTime = 0; step = 0;
+  elBtnRun.textContent   = '▶ Run';
+  elBtnPause.disabled    = true;
+  elBtnPause.textContent = '⏸ Pause';
+  elCoordDisp.textContent = coordLabel();
+  setStatus('stopped', 'Idle');
+  updateDtDisplay();
+  updateStatusDisplay();
+  drawPlot();
+  drawHovmoller();
+}
+
+document.querySelectorAll('.btn-preset').forEach(btn => {
+  btn.addEventListener('click', () => loadPreset(btn.dataset.preset));
+});
 
 // ── Event listeners ─────────────────────────────────────
 elBtnRun.addEventListener('click', startSim);
