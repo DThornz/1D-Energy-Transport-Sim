@@ -1270,6 +1270,9 @@ function rafLoop(ts) {
   const dtE = effectiveDt();
   // Run as many steps as possible within a 12 ms wall-clock budget per frame.
   // This lets simple PDEs complete in a handful of frames instead of thousands.
+  const expMode = elExportMode.value;
+  const itv = expMode === 'interval' ? Math.max(1e-9, parseFloat(elExportItv.value) || 1) : 0;
+
   const frameStart = performance.now();
   let batchCount = 0;
   while (simTime < tTotal) {
@@ -1277,6 +1280,11 @@ function rafLoop(ts) {
     if (use <= 0) break;
     advance(use);
     batchCount++;
+    // Interval capture: check after every physics step so fast batches don't skip snapshots
+    if (expMode === 'interval' && simTime >= csvNextTime) {
+      csvCaptureSnapshot();
+      csvNextTime = (Math.floor(simTime / itv) + 1) * itv;
+    }
     if (batchCount % 200 === 0 && performance.now() - frameStart > 12) break;
   }
 
@@ -1284,17 +1292,7 @@ function rafLoop(ts) {
   drawPlot();            // sets plotYMin/plotYMax, draws temperature + flux
   hmAppendRow();         // snapshot current T into Hovmöller buffer
   drawHovmoller();
-  // CSV buffer capture
-  const expMode = elExportMode.value;
-  if (expMode === 'frames') {
-    csvCaptureSnapshot();
-  } else if (expMode === 'interval') {
-    const itv = Math.max(1e-9, parseFloat(elExportItv.value) || 1);
-    if (simTime >= csvNextTime) {
-      csvCaptureSnapshot();
-      csvNextTime = Math.floor(simTime / itv + 1) * itv;
-    }
-  }
+  if (expMode === 'frames') csvCaptureSnapshot();
   if (simTime >= tTotal) { finish(); return; }
   rafId = requestAnimationFrame(rafLoop);
 }
@@ -2006,12 +2004,17 @@ function exportCSV() {
 
   } else {
     if (csvBuffer.length === 0) { updateExportCount(); return; }
-    const header = `t_s,${xLbl},T_C,q_W_per_mm2\n`;
+    // Wide format: each row = one time point; T_<pos>mm columns then q_<pos>mm columns
+    // (T in °C, q in W mm⁻², positions in mm — see file header for full units)
+    const xCols = xi.map(i => grid[i].toPrecision(6));
+    const tHdr  = xCols.map(x => `T_${x}mm`).join(',');
+    const qHdr  = xCols.map(x => `q_${x}mm`).join(',');
+    const header = `t_s,${tHdr},${qHdr}\n`;
     const rows = [];
     for (const snap of csvBuffer) {
-      for (const i of xi) {
-        rows.push(`${snap.t.toPrecision(8)},${grid[i].toPrecision(8)},${snap.T[i].toPrecision(8)},${snap.Q[i].toPrecision(8)}`);
-      }
+      const tVals = xi.map(i => snap.T[i].toPrecision(8)).join(',');
+      const qVals = xi.map(i => snap.Q[i].toPrecision(8)).join(',');
+      rows.push(`${snap.t.toPrecision(8)},${tVals},${qVals}`);
     }
     const label = mode === 'frames' ? 'allframes' : `every${elExportItv.value}s`;
     triggerDownload(meta + header + rows.join('\n') + '\n',
