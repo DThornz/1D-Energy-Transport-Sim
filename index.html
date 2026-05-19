@@ -766,11 +766,13 @@ const hmWrap    = hmCanvas.parentElement;
 
 // Hovmöller constants
 const HM_W = 512, HM_H = 256;
-let hmBuf = null;    // ImageData (HM_W × HM_H, RGBA)
+let hmBuf  = null;   // ImageData (HM_W × HM_H, RGBA) — painted pixel buffer
+let hmRaw  = null;   // Float32Array (HM_W × HM_H) — raw T value per pixel; allows recolor on scale change
 let hmFilledRows = 0;
-let hmLastRow = HM_H - 1; // last buffer row written (HM_H-1 = bottom = t=0)
-let hmTimes = null;  // Float64Array(HM_H) — sim time for each row (unused now, kept for compat)
-let hmTMin = 0, hmTMax = 1; // color scale bounds, updated from plotYMin/plotYMax
+let hmLastRow = HM_H - 1;
+let hmTimes = null;  // kept for compat
+let hmGlobalMin = Infinity, hmGlobalMax = -Infinity; // true T extremes across entire run
+let hmNeedsFullRefresh = false; // set when global scale expands; triggers full recolor on next draw
 let hmPrevT = null;  // T profile at hmLastRow — used for temporal interpolation between frames
 
 // DOM refs
@@ -1678,41 +1680,53 @@ function hmColor(f) {
 
 function hmInit() {
   hmBuf = new ImageData(HM_W, HM_H);
-  // Fill with dark background
   for (let i = 0; i < HM_W * HM_H * 4; i += 4) {
     hmBuf.data[i] = 15; hmBuf.data[i+1] = 17; hmBuf.data[i+2] = 32; hmBuf.data[i+3] = 255;
   }
+  hmRaw = new Float32Array(HM_W * HM_H).fill(NaN);
+  hmGlobalMin = Infinity; hmGlobalMax = -Infinity;
+  hmNeedsFullRefresh = false;
   hmFilledRows = 0;
   hmLastRow = HM_H - 1;
   hmTimes = new Float64Array(HM_H);
   hmPrevT = null;
 }
 
+function hmRefreshBuf() {
+  if (!hmBuf || !hmRaw || hmGlobalMin > hmGlobalMax) return;
+  const data  = hmBuf.data;
+  const range = hmGlobalMax - hmGlobalMin || 1;
+  const firstRow = HM_H - hmFilledRows;
+  for (let i = 0; i < HM_W * HM_H * 4; i += 4) {
+    data[i] = 15; data[i+1] = 17; data[i+2] = 32; data[i+3] = 255;
+  }
+  for (let row = HM_H - 1; row >= firstRow; row--) {
+    for (let px = 0; px < HM_W; px++) {
+      const tVal = hmRaw[row * HM_W + px];
+      if (isNaN(tVal)) continue;
+      const f = Math.max(0, Math.min(1, (tVal - hmGlobalMin) / range));
+      const [r, g, b] = hmColor(f);
+      const idx = (row * HM_W + px) * 4;
+      data[idx] = r; data[idx+1] = g; data[idx+2] = b; data[idx+3] = 255;
+    }
+  }
+}
+
 function hmAppendRow() {
-  if (!T || !grid || !hmBuf || tTotal <= 0) return;
+  if (!T || !grid || !hmBuf || !hmRaw || tTotal <= 0) return;
   const n = T.length;
 
-  // Update color scale from current plot bounds
-  if (typeof plotYMin === 'number' && typeof plotYMax === 'number' && plotYMax > plotYMin) {
-    hmTMin = plotYMin; hmTMax = plotYMax;
-  }
-
-  // Fixed y-axis: bottom row (HM_H-1) = t=0, top row (0) = t=tTotal.
-  // Map simTime → row index: row 0 is tTotal (top), row HM_H-1 is 0 (bottom).
-  const tFrac = Math.min(1, simTime / tTotal);
-  const rowIdx = Math.round((1 - tFrac) * (HM_H - 1)); // 0 at top, HM_H-1 at bottom
-
-  const data = hmBuf.data;
-  const range = hmTMax - hmTMin || 1;
+  const tFrac  = Math.min(1, simTime / tTotal);
+  const rowIdx = Math.round((1 - tFrac) * (HM_H - 1));
 
   const startRow = hmFilledRows === 0 ? HM_H - 1 : Math.min(HM_H - 1, hmLastRow);
   const endRow   = rowIdx;
-  const span     = startRow - endRow; // >= 0
+  const span     = startRow - endRow;
 
+  // Pass 1: compute interpolated tVal, store to hmRaw, expand global scale
+  const prevMin = hmGlobalMin, prevMax = hmGlobalMax;
   for (let row = startRow; row >= endRow; row--) {
-    // alpha: 0 = previous T (at startRow/older time), 1 = current T (at endRow/now)
     const alpha = (span > 0 && hmPrevT) ? (startRow - row) / span : 1;
-    const rowStart = row * HM_W * 4;
     for (let px = 0; px < HM_W; px++) {
       const ni = (px / (HM_W - 1)) * (n - 1);
       const lo = Math.floor(ni), hi = Math.min(lo + 1, n - 1);
@@ -1721,10 +1735,27 @@ function hmAppendRow() {
       const tVal  = (hmPrevT && span > 0)
         ? (hmPrevT[lo] * (1 - xf) + hmPrevT[hi] * xf) * (1 - alpha) + tCurr * alpha
         : tCurr;
-      const f = (tVal - hmTMin) / range;
-      const [r, g, b] = hmColor(f);
-      const idx = rowStart + px * 4;
-      data[idx] = r; data[idx+1] = g; data[idx+2] = b; data[idx+3] = 255;
+      hmRaw[row * HM_W + px] = tVal;
+      if (tVal < hmGlobalMin) hmGlobalMin = tVal;
+      if (tVal > hmGlobalMax) hmGlobalMax = tVal;
+    }
+  }
+
+  if (hmGlobalMin < prevMin || hmGlobalMax > prevMax) {
+    // Scale expanded — full recolor deferred to next drawHovmoller call
+    hmNeedsFullRefresh = true;
+  } else {
+    // Fast path: paint only the new rows
+    const range = hmGlobalMax - hmGlobalMin || 1;
+    const data  = hmBuf.data;
+    for (let row = startRow; row >= endRow; row--) {
+      for (let px = 0; px < HM_W; px++) {
+        const tVal = hmRaw[row * HM_W + px];
+        const f = Math.max(0, Math.min(1, (tVal - hmGlobalMin) / range));
+        const [r, g, b] = hmColor(f);
+        const idx = (row * HM_W + px) * 4;
+        data[idx] = r; data[idx+1] = g; data[idx+2] = b; data[idx+3] = 255;
+      }
     }
   }
 
@@ -1762,7 +1793,7 @@ function drawHovmoller() {
   hmCtx.fillStyle = clr.bg;
   hmCtx.fillRect(0, 0, W, H);
 
-  if (!hmBuf || hmFilledRows === 0) {
+  if (!hmRaw || hmFilledRows === 0) {
     // Not started — placeholder
     hmCtx.fillStyle = clr.plotBg;
     hmCtx.fillRect(margin.left, margin.top, pw, ph);
@@ -1776,6 +1807,7 @@ function drawHovmoller() {
   }
 
   // Draw the full buffer: top=tTotal (dark until reached), bottom=t=0
+  if (hmNeedsFullRefresh) { hmRefreshBuf(); hmNeedsFullRefresh = false; }
   const offsc = new OffscreenCanvas(HM_W, HM_H);
   const offCtx = offsc.getContext('2d');
   offCtx.putImageData(hmBuf, 0, 0);
@@ -1810,10 +1842,12 @@ function drawColourbar(margin, pw, ph, clr, W, H) {
   hmCtx.fillStyle = clr.label;
   hmCtx.font = '9px "DM Mono", monospace';
   hmCtx.textAlign = 'left'; hmCtx.textBaseline = 'middle';
-  const range = hmTMax - hmTMin || 1;
+  const cbMin  = isFinite(hmGlobalMin) ? hmGlobalMin : 0;
+  const cbMax  = isFinite(hmGlobalMax) ? hmGlobalMax : 1;
+  const range  = cbMax - cbMin || 1;
   for (let i = 0; i <= 4; i++) {
     const f = i / 4;
-    const tVal = hmTMin + f * range;
+    const tVal = cbMin + f * range;
     const y = cy + ch - f * ch;
     const lbl = Math.abs(tVal) < 1e-9 ? '0' : Math.abs(tVal) < 0.01 || Math.abs(tVal) >= 10000
       ? tVal.toExponential(1) : parseFloat(tVal.toPrecision(3)).toString();
