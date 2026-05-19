@@ -476,7 +476,8 @@
 
     <!-- ── Plot ── -->
     <div class="sim-plots">
-      <div class="sim-canvas-wrap"><canvas id="plotCanvas"></canvas></div>
+      <div class="sim-canvas-wrap" style="flex:2"><canvas id="plotCanvas"></canvas></div>
+      <div class="sim-canvas-wrap" style="flex:1;border-top:1px solid var(--border)"><canvas id="fluxCanvas"></canvas></div>
       <div class="ap-stats">
         <div class="ap-stat">
           <div class="ap-stat-num" id="simTimeDisplay">0.000 s</div>
@@ -592,9 +593,12 @@ document.querySelectorAll('[data-size]').forEach(b => b.addEventListener('click'
 document.querySelectorAll('[data-font]').forEach(b => b.addEventListener('click', () => { localStorage.setItem('font', b.dataset.font); applyPrefs(); }));
 
 // ── Simulator ────────────────────────────────────────────
-const canvas   = document.getElementById('plotCanvas');
-const ctx      = canvas.getContext('2d');
-const wrap     = canvas.parentElement;
+const canvas    = document.getElementById('plotCanvas');
+const ctx       = canvas.getContext('2d');
+const wrap      = canvas.parentElement;
+const fluxCanvas = document.getElementById('fluxCanvas');
+const fluxCtx   = fluxCanvas.getContext('2d');
+const fluxWrap  = fluxCanvas.parentElement;
 
 // DOM refs
 const elCoord       = document.getElementById('coordSystem');
@@ -1344,6 +1348,164 @@ function drawPlot() {
     ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2; ctx.setLineDash([6,3]);
     ctx.beginPath(); ctx.moveTo(lx, ly+16); ctx.lineTo(lx+16, ly+16); ctx.stroke();
     ctx.setLineDash([]); ctx.fillStyle = clr.title; ctx.fillText('Steady State', lx+22, ly+16);
+  }
+
+  drawFluxPlot();
+}
+
+// ── Heat flux computation & plot ──────────────────────────
+function computeFlux(Tarr) {
+  if (!Tarr || !grid || dx <= 0) return null;
+  const n = Tarr.length;
+  const Q = new Float64Array(n);
+  for (let i = 1; i < n-1; i++) {
+    Q[i] = -kCond * (Tarr[i+1] - Tarr[i-1]) / (2*dx);
+  }
+  // Left boundary
+  if (needsSymmetry()) {
+    Q[0] = 0; // dT/dr = 0 at r = 0
+  } else if (bcLType === 'neumann') {
+    Q[0] = bcLVal; // exact BC: flux into domain in +x/+r direction
+  } else if (bcLType === 'robin') {
+    Q[0] = bcLVal * (bcLTinf - Tarr[0]); // h·(T∞ − T), into domain
+  } else {
+    Q[0] = -kCond * (Tarr[1] - Tarr[0]) / dx; // Dirichlet: 1st-order FD
+  }
+  // Right boundary
+  if (bcRType === 'neumann') {
+    Q[n-1] = bcRVal; // exact BC: flux out in +x/+r direction
+  } else if (bcRType === 'robin') {
+    Q[n-1] = bcRVal * (Tarr[n-1] - bcRTinf); // h·(T − T∞), out of domain
+  } else {
+    Q[n-1] = -kCond * (Tarr[n-1] - Tarr[n-2]) / dx; // Dirichlet: 1st-order FD
+  }
+  return Q;
+}
+
+function drawFluxPlot() {
+  const rect = fluxWrap.getBoundingClientRect();
+  const dpr  = window.devicePixelRatio || 1;
+  fluxCanvas.width  = rect.width  * dpr;
+  fluxCanvas.height = rect.height * dpr;
+  fluxCanvas.style.width  = rect.width  + 'px';
+  fluxCanvas.style.height = rect.height + 'px';
+  fluxCtx.setTransform(1,0,0,1,0,0);
+  fluxCtx.scale(dpr, dpr);
+
+  const W = rect.width, H = rect.height;
+  const margin = { top:24, right:50, bottom:44, left:70 };
+  const pw = W - margin.left - margin.right;
+  const ph = H - margin.top  - margin.bottom;
+  if (pw <= 0 || ph <= 0) return;
+
+  const isDark = document.body.classList.contains('dark-mode');
+  const clr = isDark ? {
+    bg:'#090e1a', plotBg:'#0b1120', grid:'#161f2e',
+    axis:'#2d3e55', label:'#7a90ae', title:'#c8d6e8'
+  } : {
+    bg:'#f0f2f7', plotBg:'#ffffff', grid:'#e4e8f0',
+    axis:'#c5cad8', label:'#4a5568', title:'#1a202c'
+  };
+
+  fluxCtx.fillStyle = clr.bg;
+  fluxCtx.fillRect(0, 0, W, H);
+  fluxCtx.fillStyle = clr.plotBg;
+  fluxCtx.fillRect(margin.left, margin.top, pw, ph);
+
+  // Compute flux arrays
+  const curT = T || new Float64Array(N).fill(T0);
+  const Q   = computeFlux(curT);
+  if (!Q) return;
+  const Qss = showSS && Tss ? computeFlux(Tss) : null;
+
+  // Y bounds — always include q = 0
+  let qMin = 0, qMax = 0;
+  for (let v of Q) { if (v < qMin) qMin=v; if (v > qMax) qMax=v; }
+  if (Qss) for (let v of Qss) { if (v < qMin) qMin=v; if (v > qMax) qMax=v; }
+  const qRange = qMax - qMin;
+  const qPad   = qRange * 0.18 || 0.5;
+  const yMin = qMin - qPad, yMax = qMax + qPad;
+
+  const xMin = grid ? grid[0] : 0, xMax = L;
+  const toX = x => margin.left + (x - xMin) / (xMax - xMin) * pw;
+  const toY = y => margin.top  + ph - (y - yMin) / (yMax - yMin) * ph;
+
+  // Grid lines
+  fluxCtx.strokeStyle = clr.grid; fluxCtx.lineWidth = 0.8;
+  for (let i = 0; i <= 4; i++) {
+    const yv = yMin + (yMax-yMin)*i/4;
+    fluxCtx.beginPath(); fluxCtx.moveTo(margin.left, toY(yv)); fluxCtx.lineTo(margin.left+pw, toY(yv)); fluxCtx.stroke();
+  }
+  for (let i = 0; i <= 8; i++) {
+    const xv = xMin + (xMax-xMin)*i/8;
+    fluxCtx.beginPath(); fluxCtx.moveTo(toX(xv), margin.top); fluxCtx.lineTo(toX(xv), margin.top+ph); fluxCtx.stroke();
+  }
+
+  // Zero-flux reference line
+  const zy = toY(0);
+  if (zy >= margin.top && zy <= margin.top + ph) {
+    fluxCtx.strokeStyle = clr.axis; fluxCtx.lineWidth = 1.2;
+    fluxCtx.beginPath(); fluxCtx.moveTo(margin.left, zy); fluxCtx.lineTo(margin.left+pw, zy); fluxCtx.stroke();
+  }
+
+  // Axes border
+  fluxCtx.strokeStyle = clr.axis; fluxCtx.lineWidth = 1.5;
+  fluxCtx.strokeRect(margin.left, margin.top, pw, ph);
+
+  // Y-axis labels
+  fluxCtx.fillStyle = clr.label; fluxCtx.font = '11px "DM Mono", monospace';
+  fluxCtx.textAlign = 'right'; fluxCtx.textBaseline = 'middle';
+  for (let i = 0; i <= 4; i++) {
+    const yv = yMin + (yMax-yMin)*i/4;
+    const abs = Math.abs(yv);
+    const lbl = abs < 1e-9 ? '0' : abs < 0.001 || abs >= 1000 ? yv.toExponential(2) : parseFloat(yv.toPrecision(3)).toString();
+    fluxCtx.fillText(lbl, margin.left-8, toY(yv));
+  }
+  // Y-axis title
+  const yTitle = isRadialGeom() ? 'qᵣ  (W mm⁻²)' : 'q  (W mm⁻²)';
+  fluxCtx.save(); fluxCtx.translate(14, margin.top+ph/2); fluxCtx.rotate(-Math.PI/2);
+  fluxCtx.textAlign = 'center'; fluxCtx.fillText(yTitle, 0, 0); fluxCtx.restore();
+
+  // X-axis labels
+  const xLbl = coordSys==='cylindrical'&&cylMode==='axial' ? 'z (mm)'
+              : coordSys==='cartesian' ? 'x (mm)' : 'r (mm)';
+  fluxCtx.fillStyle = clr.label; fluxCtx.textAlign = 'center'; fluxCtx.textBaseline = 'top';
+  for (let i = 0; i <= 8; i++) {
+    const xv = xMin + (xMax-xMin)*i/8;
+    fluxCtx.fillText(xv.toPrecision(3), toX(xv), margin.top+ph+6);
+  }
+  fluxCtx.fillText(xLbl, margin.left+pw/2, margin.top+ph+28);
+
+  // SS flux overlay (gold dashed)
+  if (Qss) {
+    fluxCtx.strokeStyle = '#f59e0b'; fluxCtx.lineWidth = 2; fluxCtx.setLineDash([8,4]);
+    fluxCtx.beginPath();
+    for (let i = 0; i < Qss.length; i++) {
+      const px = toX(grid[i]), py = toY(Qss[i]);
+      i === 0 ? fluxCtx.moveTo(px, py) : fluxCtx.lineTo(px, py);
+    }
+    fluxCtx.stroke(); fluxCtx.setLineDash([]);
+  }
+
+  // Current flux line (blue)
+  fluxCtx.strokeStyle = '#3b82f6'; fluxCtx.lineWidth = 2;
+  fluxCtx.shadowColor  = 'rgba(59,130,246,0.40)'; fluxCtx.shadowBlur = 5;
+  fluxCtx.beginPath();
+  for (let i = 0; i < Q.length; i++) {
+    const px = toX(grid[i]), py = toY(Q[i]);
+    i === 0 ? fluxCtx.moveTo(px, py) : fluxCtx.lineTo(px, py);
+  }
+  fluxCtx.stroke(); fluxCtx.shadowBlur = 0;
+
+  // Legend
+  const lx = margin.left+8, ly = margin.top+8;
+  fluxCtx.font = '10px "DM Mono", monospace'; fluxCtx.textAlign = 'left'; fluxCtx.textBaseline = 'middle';
+  fluxCtx.fillStyle = '#3b82f6'; fluxCtx.fillRect(lx, ly, 16, 3);
+  fluxCtx.fillStyle = clr.title; fluxCtx.fillText('Heat Flux', lx+22, ly);
+  if (Qss) {
+    fluxCtx.strokeStyle = '#f59e0b'; fluxCtx.lineWidth = 2; fluxCtx.setLineDash([6,3]);
+    fluxCtx.beginPath(); fluxCtx.moveTo(lx, ly+14); fluxCtx.lineTo(lx+16, ly+14); fluxCtx.stroke();
+    fluxCtx.setLineDash([]); fluxCtx.fillStyle = clr.title; fluxCtx.fillText('SS Flux', lx+22, ly+14);
   }
 }
 
