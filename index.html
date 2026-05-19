@@ -533,6 +533,7 @@
       <div class="sim-btns">
         <button class="btn-sim btn-ss btn-sm" id="btnSteadyState">📊 Steady State</button>
         <button class="btn-sim btn-reset btn-sm" id="btnClearSS">✕ Clear SS</button>
+        <button class="btn-sim btn-reset btn-sm" id="btnExportCSV">⬇ CSV</button>
       </div>
       <div class="kbd-hint">
         <kbd>Space</kbd> Run / Pause &nbsp;&nbsp;
@@ -726,6 +727,7 @@ const elBtnPause    = document.getElementById('btnPause');
 const elBtnReset    = document.getElementById('btnReset');
 const elBtnSS       = document.getElementById('btnSteadyState');
 const elBtnClearSS  = document.getElementById('btnClearSS');
+const elBtnExport   = document.getElementById('btnExportCSV');
 const elStatusDot   = document.getElementById('statusDot');
 const elStatusLbl   = document.getElementById('statusLabel');
 const elSimTime     = document.getElementById('simTimeDisplay');
@@ -1880,6 +1882,52 @@ function drawFluxPlot() {
   }
 }
 
+// ── CSV export ───────────────────────────────────────────
+function exportCSV() {
+  if (!T || !grid) return;
+  const Q    = computeFlux(T);
+  const Qss  = showSS && Tss ? computeFlux(Tss) : null;
+
+  const xLbl = coordSys === 'cylindrical' && cylMode === 'axial' ? 'z_mm'
+             : coordSys === 'cartesian' ? 'x_mm' : 'r_mm';
+
+  // Header
+  let header = `${xLbl},T_C,q_W_per_mm2`;
+  if (Tss) header += ',T_ss_C,q_ss_W_per_mm2';
+  header += '\n';
+
+  // Metadata block
+  const coordLbl = coordLabel();
+  const ts = new Date().toISOString().replace('T',' ').slice(0,19);
+  let meta = `# 1D Energy Transport Simulator — exported ${ts}\n`;
+  meta += `# Coordinate: ${coordLbl}`;
+  if (isRadialGeom()) meta += `, ${radialMode} mode`;
+  meta += `\n# Sim time: ${simTime.toPrecision(6)} s  |  Total time: ${tTotal} s\n`;
+  meta += `# alpha=${alpha} mm2/s  k=${kCond} W/mm/C\n`;
+  meta += `# Left BC: ${bcLType} val=${bcLVal}`;
+  if (bcLType === 'robin' || bcLType === 'radiation') meta += ` Tinf=${bcLTinf}`;
+  meta += `\n# Right BC: ${bcRType} val=${bcRVal}`;
+  if (bcRType === 'robin' || bcRType === 'radiation') meta += ` Tinf=${bcRTinf}`;
+  meta += `\n# Source S=${srcS} C/s\n`;
+
+  // Data rows
+  const rows = [];
+  for (let i = 0; i < N; i++) {
+    let row = `${grid[i].toPrecision(8)},${T[i].toPrecision(8)},${Q[i].toPrecision(8)}`;
+    if (Tss) row += `,${Tss[i].toPrecision(8)},${Qss[i].toPrecision(8)}`;
+    rows.push(row);
+  }
+
+  const csv = meta + header + rows.join('\n') + '\n';
+  const blob = new Blob([csv], { type: 'text/csv' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href     = url;
+  a.download = `thermal_t${simTime.toPrecision(4)}s.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 // ── Presets ──────────────────────────────────────────────
 const PRESETS = {
   hotcold: {
@@ -2011,6 +2059,7 @@ elBtnPause.addEventListener('click', pauseSim);
 elBtnReset.addEventListener('click', resetSim);
 elBtnSS.addEventListener('click', () => showSS ? clearSSOverlay() : showSSOverlay());
 elBtnClearSS.addEventListener('click', clearSSOverlay);
+elBtnExport.addEventListener('click', exportCSV);
 
 function onCoordChange() {
   readUI(); enforceBCs(); updateGeomRows(); buildGrid(); initT();

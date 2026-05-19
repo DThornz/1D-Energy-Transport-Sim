@@ -10,7 +10,7 @@ An interactive browser-based solver for the one-dimensional heat (thermal diffus
 
 - **Three coordinate systems** — Cartesian (plane wall/slab), cylindrical radial (rod/pipe), cylindrical axial (same as Cartesian), and spherical radial (sphere/droplet)
 - **Solid and hollow/annular geometry modes** — radial geometries (cylindrical and spherical) can be run as solid (r = 0 → R, inner symmetry enforced) or hollow/annular (r₀ → R, both boundaries fully free), enabling logarithmic and hyperbolic steady-state profiles
-- **Full boundary condition support** — independent Dirichlet (fixed temperature), Neumann (fixed heat flux), or Robin (convective: −k∂T/∂n = h(T − T∞)) conditions at each boundary; symmetry at r = 0 automatically enforced in solid mode
+- **Full boundary condition support** — independent Dirichlet (fixed temperature), Neumann (fixed heat flux), Robin (convective: −k∂T/∂n = h(T − T∞)), or Radiation (Stefan-Boltzmann: −k∂T/∂n = εσ(T⁴ − T∞⁴)) conditions at each boundary; symmetry at r = 0 automatically enforced in solid mode
 - **Uniform heat source / sink** — specify a volumetric source rate S (°C s⁻¹ = Q̇_vol/(ρcₚ)) applied to every interior node; affects both transient evolution and the analytical steady-state solution (parabolic SS profiles when S ≠ 0)
 - **Non-uniform initial conditions** — four initial temperature profile types: Uniform (flat T₀), Linear Ramp (T_left → T_right), Step (sharp jump at a user-specified position), and Gaussian (bell-curve hotspot with controllable centre and width, all positions as % of domain length)
 - **Real-time simulation** — explicit forward-Euler / central-difference finite difference scheme with per-frame canvas rendering
@@ -19,6 +19,7 @@ An interactive browser-based solver for the one-dimensional heat (thermal diffus
 - **Heat flux plot** — live panel below the temperature canvas showing q(x, t) = −k ∂T/∂x computed by central finite differences (exact BC values at boundaries); steady-state flux overlay shown when SS mode is active
 - **Space–time colormap (Hovmöller diagram)** — rolling pixel-buffer canvas mapping T(x, t) to a blue→cyan→yellow→red colormap; y-axis spans [0, Total Time] with the simulation filling upward from t = 0
 - **Preset configurations** — six one-click setups covering common physical scenarios (hot/cold walls, insulated slab with source, convective cooling, solid cylinder, hollow cylinder, sphere with convection)
+- **CSV export** — download the current T(x) and q(x) profiles (plus steady-state columns if the SS overlay is active) as a commented CSV file with simulation metadata in the header
 - **Configurable material properties** — specify thermal diffusivity α directly, or derive it from conductivity k, density ρ, and specific heat cₚ
 - **Accessibility panel** — dark/light mode, three font sizes, and three font families, all persisted via `localStorage`
 - **Zero dependencies** — single HTML + CSS, runs entirely in the browser
@@ -49,6 +50,7 @@ In one spatial dimension the Laplacian takes the following coordinate-specific f
 - **Dirichlet** — prescribed temperature: T|_Γ = T_w
 - **Neumann** — prescribed heat flux: −k (∂T/∂n)|_Γ = q (W mm⁻²; q > 0 out of domain at right, into domain at left)
 - **Robin** — convective BC: −k (∂T/∂n)|_Γ = h (T − T∞) (W mm⁻²; h ≥ 0 is the convection coefficient in W mm⁻² °C⁻¹, T∞ is the ambient temperature). Implemented via second-order ghost-point substitution.
+- **Radiation** — Stefan-Boltzmann radiative BC: −k (∂T/∂n)|_Γ = εσ (T⁴ − T∞⁴) where ε ∈ [0, 1] is emissivity, σ = 5.67×10⁻¹⁴ W mm⁻² K⁻⁴, and temperatures are converted to Kelvin internally. Implemented via second-order ghost-point substitution. The nonlinear steady-state is solved via Picard iteration (linearising εσT⁴ around the boundary temperature each pass).
 - **Symmetry** — Neumann q = 0 is automatically applied at r = 0 for all solid radial geometries to satisfy ∂T/∂r|_{r=0} = 0
 
 ### Hollow / Annular Domains
@@ -76,7 +78,7 @@ r = α Δt / Δx²
 
 Cylindrical and spherical interior nodes include an additional first-derivative term discretized with central differences. The singular 1/r terms at r = 0 are handled via L'Hôpital's rule, yielding coefficients of 4r (cylindrical) and 6r (spherical) for the origin update.
 
-**Neumann / Robin BCs** — implemented via second-order ghost-point extrapolation, giving O(Δx²) accuracy at boundaries.
+**Neumann / Robin / Radiation BCs** — implemented via second-order ghost-point extrapolation, giving O(Δx²) accuracy at boundaries. The nonlinear radiation BC is handled explicitly in the time-stepper and via Picard iteration in the steady-state solver.
 
 **Stability limits** (Von Neumann analysis):
 
@@ -110,7 +112,7 @@ Open `index.html` in any modern web browser. No build step or server required.
 | **Inner r₀** | Inner radius for annular/hollow mode (mm) |
 | **Length / Grid points** | Set domain size and spatial resolution |
 | **α, k, ρ, cₚ** | Material thermal properties (α overrides the computed value only if changed independently) |
-| **BC Type + Value** | Dirichlet (°C), Neumann (W mm⁻²), or Robin (h in W mm⁻² °C⁻¹ + T∞ in °C) at each boundary |
+| **BC Type + Value** | Dirichlet (°C), Neumann (W mm⁻²), Robin (h + T∞), or Radiation (ε + T∞) at each boundary |
 | **S (source/sink)** | Uniform volumetric source rate in °C s⁻¹; S = Q̇_vol/(ρcₚ); positive = heating, 0 = off |
 | **IC Type** | Uniform, Linear Ramp, Step, or Gaussian initial temperature profile; parameters appear contextually |
 | **T₀** | Uniform initial temperature |
@@ -118,6 +120,7 @@ Open `index.html` in any modern web browser. No build step or server required.
 | **Run / Pause** | Start or pause the simulation |
 | **Reset** | Reset to initial conditions |
 | **Steady State** | Compute and overlay the analytical steady-state solution |
+| **⬇ CSV** | Download current T(x) and q(x) as a CSV; includes T_ss and q_ss columns when the steady-state overlay is active |
 
 ### Preset scenarios
 
