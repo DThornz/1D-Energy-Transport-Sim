@@ -608,7 +608,8 @@ const hmWrap    = hmCanvas.parentElement;
 const HM_W = 512, HM_H = 256;
 let hmBuf = null;    // ImageData (HM_W × HM_H, RGBA)
 let hmFilledRows = 0;
-let hmTimes = null;  // Float64Array(HM_H) — sim time for each row
+let hmLastRow = HM_H - 1; // last buffer row written (HM_H-1 = bottom = t=0)
+let hmTimes = null;  // Float64Array(HM_H) — sim time for each row (unused now, kept for compat)
 let hmTMin = 0, hmTMax = 1; // color scale bounds, updated from plotYMin/plotYMax
 
 // DOM refs
@@ -1421,16 +1422,17 @@ function hmColor(f) {
 
 function hmInit() {
   hmBuf = new ImageData(HM_W, HM_H);
-  // Fill fully transparent / dark background
+  // Fill with dark background
   for (let i = 0; i < HM_W * HM_H * 4; i += 4) {
     hmBuf.data[i] = 15; hmBuf.data[i+1] = 17; hmBuf.data[i+2] = 32; hmBuf.data[i+3] = 255;
   }
   hmFilledRows = 0;
+  hmLastRow = HM_H - 1;
   hmTimes = new Float64Array(HM_H);
 }
 
 function hmAppendRow() {
-  if (!T || !grid || !hmBuf) return;
+  if (!T || !grid || !hmBuf || tTotal <= 0) return;
   const n = T.length;
 
   // Update color scale from current plot bounds
@@ -1438,31 +1440,33 @@ function hmAppendRow() {
     hmTMin = plotYMin; hmTMax = plotYMax;
   }
 
-  // Shift all rows up by one pixel row (oldest scrolls off top)
+  // Fixed y-axis: bottom row (HM_H-1) = t=0, top row (0) = t=tTotal.
+  // Map simTime → row index: row 0 is tTotal (top), row HM_H-1 is 0 (bottom).
+  const tFrac = Math.min(1, simTime / tTotal);
+  const rowIdx = Math.round((1 - tFrac) * (HM_H - 1)); // 0 at top, HM_H-1 at bottom
+
   const data = hmBuf.data;
-  data.copyWithin(0, HM_W * 4, HM_W * HM_H * 4);
-
-  // Shift time labels up
-  hmTimes.copyWithin(0, 1);
-
-  // Write new bottom row by mapping T(x) → colour
-  const rowStart = (HM_H - 1) * HM_W * 4;
   const range = hmTMax - hmTMin || 1;
-  for (let px = 0; px < HM_W; px++) {
-    // Map pixel to node index (bilinear sample)
-    const ni = (px / (HM_W - 1)) * (n - 1);
-    const lo = Math.floor(ni), hi = Math.min(lo + 1, n - 1);
-    const frac = ni - lo;
-    const tVal = T[lo] * (1 - frac) + T[hi] * frac;
-    const f = (tVal - hmTMin) / range;
-    const [r, g, b] = hmColor(f);
-    const idx = rowStart + px * 4;
-    data[idx] = r; data[idx+1] = g; data[idx+2] = b; data[idx+3] = 255;
+
+  // Write all rows from the last written row up to the current row (handles fast frames)
+  const startRow = hmFilledRows === 0 ? HM_H - 1 : Math.min(HM_H - 1, hmLastRow);
+  const endRow   = rowIdx;
+  for (let row = startRow; row >= endRow; row--) {
+    const rowStart = row * HM_W * 4;
+    for (let px = 0; px < HM_W; px++) {
+      const ni = (px / (HM_W - 1)) * (n - 1);
+      const lo = Math.floor(ni), hi = Math.min(lo + 1, n - 1);
+      const frac = ni - lo;
+      const tVal = T[lo] * (1 - frac) + T[hi] * frac;
+      const f = (tVal - hmTMin) / range;
+      const [r, g, b] = hmColor(f);
+      const idx = rowStart + px * 4;
+      data[idx] = r; data[idx+1] = g; data[idx+2] = b; data[idx+3] = 255;
+    }
   }
 
-  // Record the simTime for this row
-  hmTimes[HM_H - 1] = simTime;
-  if (hmFilledRows < HM_H) hmFilledRows++;
+  hmLastRow = rowIdx;
+  if (hmFilledRows < HM_H) hmFilledRows = HM_H - rowIdx;
 }
 
 function drawHovmoller() {
@@ -1507,16 +1511,12 @@ function drawHovmoller() {
     return;
   }
 
-  // Draw the image buffer scaled to the plot area using an offscreen canvas
+  // Draw the full buffer: top=tTotal (dark until reached), bottom=t=0
   const offsc = new OffscreenCanvas(HM_W, HM_H);
   const offCtx = offsc.getContext('2d');
   offCtx.putImageData(hmBuf, 0, 0);
-
-  // Only render the filled portion (bottom hmFilledRows rows)
-  const srcY = HM_H - hmFilledRows;
   hmCtx.imageSmoothingEnabled = true;
-  hmCtx.drawImage(offsc, 0, srcY, HM_W, hmFilledRows,
-                  margin.left, margin.top, pw, ph);
+  hmCtx.drawImage(offsc, 0, 0, HM_W, HM_H, margin.left, margin.top, pw, ph);
 
   drawColourbar(margin, pw, ph, clr, W, H);
   drawHmAxes(margin, pw, ph, clr);
@@ -1588,19 +1588,15 @@ function drawHmAxes(margin, pw, ph, clr) {
   }
   hmCtx.fillText(xLbl, margin.left + pw / 2, margin.top + ph + 18);
 
-  // Y-axis (time) labels
-  if (hmFilledRows > 0) {
-    const tOldest = hmTimes[HM_H - hmFilledRows]; // oldest shown time
-    const tNewest = hmTimes[HM_H - 1];
-    hmCtx.textAlign = 'right'; hmCtx.textBaseline = 'middle';
-    for (let i = 0; i <= 4; i++) {
-      const f = i / 4; // 0 = top (oldest), 1 = bottom (newest)
-      const tLabel = tOldest + (tNewest - tOldest) * f;
-      const py = margin.top + f * ph;
-      const lbl = Math.abs(tLabel) < 0.001 ? '0'
-        : tLabel < 0.01 ? tLabel.toExponential(1) : parseFloat(tLabel.toPrecision(3)).toString();
-      hmCtx.fillText(lbl, margin.left - 6, py);
-    }
+  // Y-axis: fixed scale — bottom=0 s, top=tTotal s
+  hmCtx.textAlign = 'right'; hmCtx.textBaseline = 'middle';
+  for (let i = 0; i <= 4; i++) {
+    const f = i / 4; // 0=top (tTotal), 1=bottom (0 s)
+    const tLabel = tTotal * (1 - f);
+    const py = margin.top + f * ph;
+    const lbl = Math.abs(tLabel) < 1e-9 ? '0'
+      : tLabel < 0.01 ? tLabel.toExponential(1) : parseFloat(tLabel.toPrecision(3)).toString();
+    hmCtx.fillText(lbl, margin.left - 6, py);
   }
 
   // Y-axis title
@@ -1816,7 +1812,7 @@ elT0.addEventListener('input', () => {
   drawPlot();
 });
 
-elTtotal.addEventListener('input', () => { readUI(); });
+elTtotal.addEventListener('input', () => { readUI(); if (!running) { hmInit(); drawHovmoller(); } });
 elDt.addEventListener('input', () => { readUI(); updateDtDisplay(); });
 
 // ── Y-axis scroll zoom ────────────────────────────────────
