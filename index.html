@@ -434,9 +434,61 @@
       <div class="ctrl-group">
         <div class="ctrl-group-label">Initial Condition</div>
         <div class="ctrl-row">
+          <span class="ctrl-label-txt">Type</span>
+          <select class="ctrl-select" id="icType" style="flex:1">
+            <option value="uniform">Uniform</option>
+            <option value="ramp">Linear Ramp</option>
+            <option value="step">Step</option>
+            <option value="gaussian">Gaussian</option>
+          </select>
+        </div>
+        <!-- Uniform -->
+        <div class="ctrl-row" id="icRowT0">
           <span class="ctrl-label-txt">T₀</span>
           <input type="number" class="ctrl-num" id="initialTemp" value="25" step="1">
           <span class="ctrl-unit">°C</span>
+        </div>
+        <!-- Ramp / Step left value -->
+        <div class="ctrl-row" id="icRowTleft" style="display:none">
+          <span class="ctrl-label-txt">T left</span>
+          <input type="number" class="ctrl-num" id="icTleft" value="100" step="1">
+          <span class="ctrl-unit">°C</span>
+        </div>
+        <!-- Ramp / Step right value -->
+        <div class="ctrl-row" id="icRowTright" style="display:none">
+          <span class="ctrl-label-txt">T right</span>
+          <input type="number" class="ctrl-num" id="icTright" value="20" step="1">
+          <span class="ctrl-unit">°C</span>
+        </div>
+        <!-- Step position -->
+        <div class="ctrl-row" id="icRowStepPos" style="display:none">
+          <span class="ctrl-label-txt">Step at</span>
+          <input type="number" class="ctrl-num" id="icStepPos" value="50" step="1" min="0" max="100">
+          <span class="ctrl-unit">%</span>
+        </div>
+        <!-- Gaussian background -->
+        <div class="ctrl-row" id="icRowGbg" style="display:none">
+          <span class="ctrl-label-txt">T base</span>
+          <input type="number" class="ctrl-num" id="icGbg" value="20" step="1">
+          <span class="ctrl-unit">°C</span>
+        </div>
+        <!-- Gaussian amplitude -->
+        <div class="ctrl-row" id="icRowGamp" style="display:none">
+          <span class="ctrl-label-txt">Amplitude</span>
+          <input type="number" class="ctrl-num" id="icGamp" value="80" step="1">
+          <span class="ctrl-unit">°C</span>
+        </div>
+        <!-- Gaussian center -->
+        <div class="ctrl-row" id="icRowGctr" style="display:none">
+          <span class="ctrl-label-txt">Center</span>
+          <input type="number" class="ctrl-num" id="icGctr" value="50" step="1" min="0" max="100">
+          <span class="ctrl-unit">%</span>
+        </div>
+        <!-- Gaussian width -->
+        <div class="ctrl-row" id="icRowGwid" style="display:none">
+          <span class="ctrl-label-txt">Width σ</span>
+          <input type="number" class="ctrl-num" id="icGwid" value="15" step="1" min="1" max="100">
+          <span class="ctrl-unit">%</span>
         </div>
       </div>
 
@@ -656,6 +708,14 @@ const elBcRRobinRow = document.getElementById('bcRightRobinRow');
 const elBcRTinf     = document.getElementById('bcRightTinf');
 const elSrcS        = document.getElementById('sourceS');
 const elT0          = document.getElementById('initialTemp');
+const elIcType      = document.getElementById('icType');
+const elIcTleft     = document.getElementById('icTleft');
+const elIcTright    = document.getElementById('icTright');
+const elIcStepPos   = document.getElementById('icStepPos');
+const elIcGbg       = document.getElementById('icGbg');
+const elIcGamp      = document.getElementById('icGamp');
+const elIcGctr      = document.getElementById('icGctr');
+const elIcGwid      = document.getElementById('icGwid');
 const elTtotal      = document.getElementById('totalTime');
 const elDt          = document.getElementById('dtInput');
 const elDtMax       = document.getElementById('dtMaxDisplay');
@@ -686,6 +746,9 @@ let bcLType = 'dirichlet', bcLVal = 100, bcLTinf = 20;
 let bcRType = 'dirichlet', bcRVal = 20,  bcRTinf = 20;
 let srcS = 0;
 let T0 = 25, tTotal = 10, dtReq = 0.001;
+let icType = 'uniform';
+let icTleft = 100, icTright = 20, icStepPos = 50;
+let icGbg = 20, icGamp = 80, icGctr = 50, icGwid = 15;
 
 let grid = null, T = null, Tss = null;
 let showSS = false, simTime = 0, step = 0;
@@ -714,6 +777,14 @@ function readUI() {
   bcRTinf  = parseN(elBcRTinf, 20);
   srcS     = parseN(elSrcS, 0);
   T0       = parseN(elT0, 25);
+  icType   = elIcType.value;
+  icTleft  = parseN(elIcTleft,  100);
+  icTright = parseN(elIcTright,  20);
+  icStepPos = Math.max(0, Math.min(100, parseN(elIcStepPos, 50)));
+  icGbg    = parseN(elIcGbg,  20);
+  icGamp   = parseN(elIcGamp, 80);
+  icGctr   = Math.max(0, Math.min(100, parseN(elIcGctr, 50)));
+  icGwid   = Math.max(0.1, parseN(elIcGwid, 15));
   tTotal   = Math.max(1e-6, parseN(elTtotal, 10));
   dtReq    = Math.max(1e-12, parseN(elDt, 0.001));
 }
@@ -840,7 +911,27 @@ function coordLabel() {
 
 function initT() {
   T = new Float64Array(N);
-  T.fill(T0);
+  const xMin = grid ? grid[0] : 0;
+  const xMax = grid ? grid[N - 1] : L;
+  const xSpan = xMax - xMin || 1;
+
+  for (let i = 0; i < N; i++) {
+    const xi = grid ? grid[i] : xMin + i * dx;
+    const frac = (xi - xMin) / xSpan; // 0 → 1 across domain
+
+    if (icType === 'ramp') {
+      T[i] = icTleft + (icTright - icTleft) * frac;
+    } else if (icType === 'step') {
+      T[i] = frac < icStepPos / 100 ? icTleft : icTright;
+    } else if (icType === 'gaussian') {
+      const ctr  = icGctr / 100;
+      const sig  = icGwid / 100;
+      T[i] = icGbg + icGamp * Math.exp(-0.5 * ((frac - ctr) / sig) ** 2);
+    } else {
+      T[i] = T0; // uniform
+    }
+  }
+
   applyDirichlet(T);
   simTime = 0; step = 0;
   Tss = null; showSS = false;
@@ -1844,6 +1935,7 @@ function loadPreset(key) {
   document.getElementById('bcRightTinf').value  = p.bcRTinf;
 
   // IC / Source / Time
+  elIcType.value = 'uniform';
   document.getElementById('initialTemp').value = p.T0;
   document.getElementById('sourceS').value     = p.srcS;
   document.getElementById('totalTime').value   = p.tTotal;
@@ -1854,6 +1946,7 @@ function loadPreset(key) {
   enforceBCs();
   updateGeomRows();
   updateMatMode();
+  updateIcRows();
   updateAlphaComp();
   buildGrid();
   initT();
@@ -1951,6 +2044,27 @@ elT0.addEventListener('input', () => {
 elTtotal.addEventListener('input', () => { readUI(); if (!running) { hmInit(); drawHovmoller(); } });
 elDt.addEventListener('input', () => { readUI(); updateDtDisplay(); });
 
+function updateIcRows() {
+  const t = elIcType.value;
+  document.getElementById('icRowT0').style.display       = t === 'uniform'  ? '' : 'none';
+  document.getElementById('icRowTleft').style.display    = (t === 'ramp' || t === 'step') ? '' : 'none';
+  document.getElementById('icRowTright').style.display   = (t === 'ramp' || t === 'step') ? '' : 'none';
+  document.getElementById('icRowStepPos').style.display  = t === 'step'     ? '' : 'none';
+  document.getElementById('icRowGbg').style.display      = t === 'gaussian' ? '' : 'none';
+  document.getElementById('icRowGamp').style.display     = t === 'gaussian' ? '' : 'none';
+  document.getElementById('icRowGctr').style.display     = t === 'gaussian' ? '' : 'none';
+  document.getElementById('icRowGwid').style.display     = t === 'gaussian' ? '' : 'none';
+}
+elIcType.addEventListener('change', () => {
+  updateIcRows(); readUI(); buildGrid(); initT(); hmInit(); drawPlot(); drawHovmoller();
+});
+// Redraw immediately when any IC parameter changes
+['icTleft','icTright','icStepPos','icGbg','icGamp','icGctr','icGwid','initialTemp'].forEach(id => {
+  document.getElementById(id).addEventListener('input', () => {
+    readUI(); buildGrid(); initT(); hmInit(); drawPlot(); drawHovmoller();
+  });
+});
+
 // ── Y-axis scroll zoom ────────────────────────────────────
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
@@ -1996,6 +2110,7 @@ readUI();
 enforceBCs();
 updateGeomRows();
 updateMatMode();
+updateIcRows();
 buildGrid();
 initT();
 hmInit();
