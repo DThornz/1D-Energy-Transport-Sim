@@ -120,7 +120,7 @@ Open `index.html` in any modern web browser. No build step or server required.
 | **Run / Pause** | Start or pause the simulation |
 | **Reset** | Reset to initial conditions |
 | **Steady State** | Compute and overlay the analytical steady-state solution |
-| **⬇ CSV** | Download current T(x) and q(x) as a CSV; includes T_ss and q_ss columns when the steady-state overlay is active |
+| **CSV** | Download current T(x) and q(x) as a CSV; includes T_ss and q_ss columns when the steady-state overlay is active |
 
 ### Preset scenarios
 
