@@ -1,6 +1,6 @@
 # 1D Energy Transport Simulator
 
-An interactive browser-based solver for the one-dimensional heat (thermal diffusion) equation. Supports Cartesian, cylindrical, and spherical coordinate systems — including hollow/annular domains — with Dirichlet and Neumann boundary conditions. Part of the [A. Mirza interactive simulator suite](https://dthornz.github.io/website-cv-tools/).
+An interactive browser-based solver for the one-dimensional heat (thermal diffusion) equation. Supports Cartesian, cylindrical, and spherical coordinate systems — including hollow/annular domains — with Dirichlet, Neumann, and Robin boundary conditions. Part of the [A. Mirza interactive simulator suite](https://dthornz.github.io/website-cv-tools/).
 
 **[Live Demo →](https://dthornz.github.io/1D-Energy-Transport-Sim/)**
 
@@ -15,6 +15,9 @@ An interactive browser-based solver for the one-dimensional heat (thermal diffus
 - **Real-time simulation** — explicit forward-Euler / central-difference finite difference scheme with per-frame canvas rendering
 - **Von Neumann stability enforcement** — maximum stable Δt computed automatically for each geometry; time step capped with a visual warning when the user-requested value would cause instability
 - **Analytical steady-state overlay** — exact steady-state profile solved via the Thomas algorithm (O(N) tridiagonal solver) and rendered as a dashed overlay
+- **Heat flux plot** — live panel below the temperature canvas showing q(x, t) = −k ∂T/∂x computed by central finite differences (exact BC values at boundaries); steady-state flux overlay shown when SS mode is active
+- **Space–time colormap (Hovmöller diagram)** — rolling pixel-buffer canvas mapping T(x, t) to a blue→cyan→yellow→red colormap; y-axis spans [0, Total Time] with the simulation filling upward from t = 0
+- **Preset configurations** — six one-click setups covering common physical scenarios (hot/cold walls, insulated slab with source, convective cooling, solid cylinder, hollow cylinder, sphere with convection)
 - **Configurable material properties** — specify thermal diffusivity α directly, or derive it from conductivity k, density ρ, and specific heat cₚ
 - **Accessibility panel** — dark/light mode, three font sizes, and three font families, all persisted via `localStorage`
 - **Zero dependencies** — single HTML + CSS, runs entirely in the browser
@@ -35,10 +38,10 @@ In one spatial dimension the Laplacian takes the following coordinate-specific f
 
 | Geometry | Equation |
 |---|---|
-| Cartesian (x) | ∂T/∂t = α ∂²T/∂x² |
-| Cylindrical radial (r) | ∂T/∂t = (α/r) ∂/∂r(r ∂T/∂r) |
-| Cylindrical axial (z) | ∂T/∂t = α ∂²T/∂z² |
-| Spherical radial (r) | ∂T/∂t = (α/r²) ∂/∂r(r² ∂T/∂r) |
+| Cartesian (x) | ∂T/∂t = α ∂²T/∂x² + S |
+| Cylindrical radial (r) | ∂T/∂t = (α/r) ∂/∂r(r ∂T/∂r) + S |
+| Cylindrical axial (z) | ∂T/∂t = α ∂²T/∂z² + S |
+| Spherical radial (r) | ∂T/∂t = (α/r²) ∂/∂r(r² ∂T/∂r) + S |
 
 ### Boundary Conditions
 
@@ -72,7 +75,7 @@ r = α Δt / Δx²
 
 Cylindrical and spherical interior nodes include an additional first-derivative term discretized with central differences. The singular 1/r terms at r = 0 are handled via L'Hôpital's rule, yielding coefficients of 4r (cylindrical) and 6r (spherical) for the origin update.
 
-**Neumann BCs** — implemented via second-order ghost-point extrapolation, giving O(Δx²) accuracy at boundaries.
+**Neumann / Robin BCs** — implemented via second-order ghost-point extrapolation, giving O(Δx²) accuracy at boundaries.
 
 **Stability limits** (Von Neumann analysis):
 
@@ -88,7 +91,7 @@ The tighter limits for radial geometries arise from the larger stencil coefficie
 
 | Geometry | Solid | Annular / Hollow |
 |---|---|---|
-| Cartesian / Cyl. axial | T = A + Bx (linear) | same |
+| Cartesian / Cyl. axial | T = A + Bx (linear, or parabolic when S ≠ 0) | same |
 | Cylindrical radial | T = const (C₁ = 0 for finiteness) | T = A + B ln(r) |
 | Spherical radial | T = const (C₁ = 0 for finiteness) | T = A + B/r |
 
@@ -100,6 +103,7 @@ Open `index.html` in any modern web browser. No build step or server required.
 
 | Control | Action |
 |---|---|
+| **Presets** | Load a pre-configured physical scenario (geometry, BCs, material, time) |
 | **Coordinate System** | Switch between Cartesian, cylindrical (radial or axial), and spherical |
 | **Solid / Annular** | (Radial geometries only) Solid enforces inner symmetry at r = 0; Annular sets a free inner boundary at r = r₀ |
 | **Inner r₀** | Inner radius for annular/hollow mode (mm) |
@@ -112,6 +116,25 @@ Open `index.html` in any modern web browser. No build step or server required.
 | **Run / Pause** | Start or pause the simulation |
 | **Reset** | Reset to initial conditions |
 | **Steady State** | Compute and overlay the analytical steady-state solution |
+
+### Preset scenarios
+
+| Preset | Geometry | BCs | Demonstrates |
+|---|---|---|---|
+| Hot / Cold Walls | Cartesian | Dirichlet–Dirichlet | Linear steady-state profile |
+| Insulated + Source | Cartesian | Neumann–Neumann, S = 50 °C s⁻¹ | Parabolic steady-state with internal generation |
+| Convective Cooling | Cartesian | Dirichlet (left) + Robin (right) | Exponential approach to convective equilibrium |
+| Solid Cylinder | Cylindrical radial, solid | Dirichlet outer, S = 10 °C s⁻¹ | Radial diffusion with symmetry at r = 0 |
+| Hollow Cylinder | Cylindrical radial, annular | Dirichlet–Dirichlet | Logarithmic steady-state profile |
+| Sphere + Convection | Spherical, solid | Robin outer, S = 5 °C s⁻¹ | Spherical radial diffusion with convective loss |
+
+### Visualization panels
+
+| Panel | Description |
+|---|---|
+| **Temperature T(x, t)** | Main plot; scroll wheel to zoom y-axis, auto-scales to current min/max |
+| **Heat flux q(x, t)** | q = −k ∂T/∂x; blue = transient, gold dashed = steady-state |
+| **Space–time map** | Hovmöller diagram; x-axis = space, y-axis = time (0 at bottom, Total Time at top), color = temperature |
 
 ### Keyboard shortcuts
 
