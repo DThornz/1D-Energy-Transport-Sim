@@ -929,72 +929,109 @@ function solveSS() {
   const a = new Float64Array(n), b = new Float64Array(n),
         c = new Float64Array(n), d = new Float64Array(n);
 
-  // Source term RHS: ∇²T = -S/α → each interior row gets d = -(S/α)·dx²
+  // PDE RHS for SS: ∇²T = -S/α  →  stencil·T = srcRHS  (non-Dirichlet boundary rows included)
   const srcRHS = (srcS !== 0 && alpha > 0) ? -(srcS / alpha) * dx * dx : 0;
 
-  // Helpers for Robin BC rows (Robin: -k∂T/∂n = h(T-T∞))
-  function ssLeftRow() {
-    if (bcLType === 'dirichlet') return { b0:1,  c0:0, d0:bcLVal };
-    if (bcLType === 'neumann')   return { b0:-2, c0:2, d0:-2*dx*bcLVal/kCond };
-    // Robin: b0 = -(1+dx·h/k), c0 = 1, d0 = -(dx·h/k)·T∞
-    const hk = bcLVal * dx / kCond;
-    return { b0:-(1+hk), c0:1, d0:-hk*bcLTinf };
-  }
-  function ssRightRow() {
-    if (bcRType === 'dirichlet') return { a1:0, b1:1, d1:bcRVal };
-    if (bcRType === 'neumann')   return { a1:2, b1:-2, d1:2*dx*bcRVal/kCond };
-    // Robin: a1 = 1, b1 = -(1+dx·h/k), d1 = -(dx·h/k)·T∞
-    const hk = bcRVal * dx / kCond;
-    return { a1:1, b1:-(1+hk), d1:-hk*bcRTinf };
-  }
-  function ssRightRowRadial() {
-    // Simplified (1st-order) outer BC used by existing cylindrical/spherical SS
-    if (bcRType === 'dirichlet') return { a1:0, b1:1, d1:bcRVal };
-    if (bcRType === 'neumann')   return { a1:1, b1:-1, d1:dx*bcRVal/kCond };
-    const hk = bcRVal * dx / kCond;
-    return { a1:1, b1:-(1+hk), d1:-hk*bcRTinf };
-  }
-
   if (coordSys === 'cartesian' || (coordSys === 'cylindrical' && cylMode === 'axial')) {
+    // Interior: T[i-1] - 2T[i] + T[i+1] = srcRHS
     for (let i = 1; i < n-1; i++) { a[i]=1; b[i]=-2; c[i]=1; d[i]=srcRHS; }
-    const L0 = ssLeftRow();  b[0]=L0.b0; c[0]=L0.c0; d[0]=L0.d0;
-    const R0 = ssRightRow(); a[n-1]=R0.a1; b[n-1]=R0.b1; d[n-1]=R0.d1;
+
+    // Left BC (ghost-point substituted into the PDE at node 0)
+    if (bcLType === 'dirichlet') {
+      b[0]=1; c[0]=0; d[0]=bcLVal;
+    } else if (bcLType === 'neumann') {
+      // ghost: T[-1] = T[1] + 2dx·q/k  →  2T[1] - 2T[0] = srcRHS - 2dx·q/k
+      b[0]=-2; c[0]=2; d[0]=srcRHS - 2*dx*bcLVal/kCond;
+    } else { // Robin: h·(T∞ - T[0])/k replaces q/k
+      const hk = bcLVal*dx/kCond;
+      b[0]=-(2+2*hk); c[0]=2; d[0]=srcRHS - 2*hk*bcLTinf;
+    }
+
+    // Right BC (ghost-point substituted into the PDE at node n-1)
+    if (bcRType === 'dirichlet') {
+      a[n-1]=0; b[n-1]=1; d[n-1]=bcRVal;
+    } else if (bcRType === 'neumann') {
+      // ghost: T[n] = T[n-2] - 2dx·q/k  →  2T[n-2] - 2T[n-1] = srcRHS + 2dx·q/k
+      a[n-1]=2; b[n-1]=-2; d[n-1]=srcRHS + 2*dx*bcRVal/kCond;
+    } else { // Robin
+      const hk = bcRVal*dx/kCond;
+      a[n-1]=2; b[n-1]=-(2+2*hk); d[n-1]=srcRHS - 2*hk*bcRTinf;
+    }
 
   } else if (coordSys === 'cylindrical' && cylMode === 'radial') {
+    // Interior: (1-s)·T[i-1] - 2T[i] + (1+s)·T[i+1] = srcRHS, s = dx/(2r)
     for (let i = 1; i < n-1; i++) {
-      const ri = grid[i], s = dx/(2*ri);
+      const s = dx/(2*grid[i]);
       a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=srcRHS;
     }
+
+    // Inner BC
     if (radialMode === 'solid') {
-      b[0]=-4; c[0]=4; d[0]=0;
+      // L'Hôpital limit: 4(T[1]-T[0])/dx² = -S/α
+      b[0]=-4; c[0]=4; d[0]=srcRHS;
     } else {
       const s0 = dx/(2*grid[0]);
-      if (bcLType === 'dirichlet') { b[0]=1; c[0]=0; d[0]=bcLVal; }
-      else if (bcLType === 'neumann') { b[0]=-2; c[0]=2; d[0]=-(1-s0)*2*dx*bcLVal/kCond; }
-      else { // Robin
-        const hk = bcLVal * dx / kCond;
-        b[0] = -(2 + (1-s0)*2*hk); c[0] = 2; d[0] = -(1-s0)*2*hk*bcLTinf;
+      if (bcLType === 'dirichlet') {
+        b[0]=1; c[0]=0; d[0]=bcLVal;
+      } else if (bcLType === 'neumann') {
+        // (1-s0)·T[-1] - 2T[0] + (1+s0)·T[1] = srcRHS, ghost: T[-1] = T[1] + 2dx·q/k
+        b[0]=-2; c[0]=2; d[0]=srcRHS - (1-s0)*2*dx*bcLVal/kCond;
+      } else { // Robin
+        const hk = bcLVal*dx/kCond;
+        b[0]=-(2+(1-s0)*2*hk); c[0]=2; d[0]=srcRHS - (1-s0)*2*hk*bcLTinf;
       }
     }
-    const RR = ssRightRowRadial(); a[n-1]=RR.a1; b[n-1]=RR.b1; c[n-1]=0; d[n-1]=RR.d1;
+
+    // Outer BC — ghost-point substituted into full cylindrical stencil at n-1
+    if (bcRType === 'dirichlet') {
+      a[n-1]=0; b[n-1]=1; c[n-1]=0; d[n-1]=bcRVal;
+    } else {
+      const sn = dx/(2*grid[n-1]);
+      if (bcRType === 'neumann') {
+        // 2T[n-2] - 2T[n-1] = srcRHS + (1+sn)·2dx·q/k
+        a[n-1]=2; b[n-1]=-2; c[n-1]=0; d[n-1]=srcRHS + (1+sn)*2*dx*bcRVal/kCond;
+      } else { // Robin
+        const hk = bcRVal*dx/kCond;
+        a[n-1]=2; b[n-1]=-(2+(1+sn)*2*hk); c[n-1]=0; d[n-1]=srcRHS - (1+sn)*2*hk*bcRTinf;
+      }
+    }
 
   } else { // spherical
+    // Interior: (1-s)·T[i-1] - 2T[i] + (1+s)·T[i+1] = srcRHS, s = dx/r
     for (let i = 1; i < n-1; i++) {
-      const ri = grid[i], s = dx/ri;
+      const s = dx/grid[i];
       a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=srcRHS;
     }
+
+    // Inner BC
     if (radialMode === 'solid') {
-      b[0]=-6; c[0]=6; d[0]=0;
+      // L'Hôpital limit: 6(T[1]-T[0])/dx² = -S/α
+      b[0]=-6; c[0]=6; d[0]=srcRHS;
     } else {
       const s0 = dx/grid[0];
-      if (bcLType === 'dirichlet') { b[0]=1; c[0]=0; d[0]=bcLVal; }
-      else if (bcLType === 'neumann') { b[0]=-2; c[0]=2; d[0]=-(1-s0)*2*dx*bcLVal/kCond; }
-      else { // Robin
-        const hk = bcLVal * dx / kCond;
-        b[0] = -(2 + (1-s0)*2*hk); c[0] = 2; d[0] = -(1-s0)*2*hk*bcLTinf;
+      if (bcLType === 'dirichlet') {
+        b[0]=1; c[0]=0; d[0]=bcLVal;
+      } else if (bcLType === 'neumann') {
+        b[0]=-2; c[0]=2; d[0]=srcRHS - (1-s0)*2*dx*bcLVal/kCond;
+      } else { // Robin
+        const hk = bcLVal*dx/kCond;
+        b[0]=-(2+(1-s0)*2*hk); c[0]=2; d[0]=srcRHS - (1-s0)*2*hk*bcLTinf;
       }
     }
-    const RS = ssRightRowRadial(); a[n-1]=RS.a1; b[n-1]=RS.b1; c[n-1]=0; d[n-1]=RS.d1;
+
+    // Outer BC — ghost-point substituted into full spherical stencil at n-1
+    if (bcRType === 'dirichlet') {
+      a[n-1]=0; b[n-1]=1; c[n-1]=0; d[n-1]=bcRVal;
+    } else {
+      const sn = dx/grid[n-1];
+      if (bcRType === 'neumann') {
+        // 2T[n-2] - 2T[n-1] = srcRHS + (1+sn)·2dx·q/k
+        a[n-1]=2; b[n-1]=-2; c[n-1]=0; d[n-1]=srcRHS + (1+sn)*2*dx*bcRVal/kCond;
+      } else { // Robin
+        const hk = bcRVal*dx/kCond;
+        a[n-1]=2; b[n-1]=-(2+(1+sn)*2*hk); c[n-1]=0; d[n-1]=srcRHS - (1+sn)*2*hk*bcRTinf;
+      }
+    }
   }
 
   // Forward sweep — guard against near-zero pivot (singular = pure Neumann problem)
@@ -1035,29 +1072,31 @@ function advance(dt) {
   timeStep(dt);
   simTime += dt;
   step++;
-  updateStatusDisplay();
+  // updateStatusDisplay is intentionally NOT called here — it's called once per frame
 }
 
 function rafLoop(ts) {
   if (!running) return;
   if (paused) { lastTs = null; rafId = requestAnimationFrame(rafLoop); return; }
   if (!lastTs) { lastTs = ts; rafId = requestAnimationFrame(rafLoop); return; }
-
-  const elapsed = (ts - lastTs) / 1000;
   lastTs = ts;
 
   if (simTime >= tTotal) { finish(); return; }
 
-  const dtE  = effectiveDt();
-  const room = Math.min(elapsed * 8, tTotal - simTime);
-  const steps = Math.max(1, Math.floor(room / dtE));
-
-  for (let s = 0; s < steps && simTime < tTotal; s++) {
+  const dtE = effectiveDt();
+  // Run as many steps as possible within a 12 ms wall-clock budget per frame.
+  // This lets simple PDEs complete in a handful of frames instead of thousands.
+  const frameStart = performance.now();
+  let batchCount = 0;
+  while (simTime < tTotal) {
     const use = Math.min(dtE, tTotal - simTime);
     if (use <= 0) break;
     advance(use);
+    batchCount++;
+    if (batchCount % 200 === 0 && performance.now() - frameStart > 12) break;
   }
 
+  updateStatusDisplay(); // once per frame, not per step
   drawPlot();
   if (simTime >= tTotal) { finish(); return; }
   rafId = requestAnimationFrame(rafLoop);
