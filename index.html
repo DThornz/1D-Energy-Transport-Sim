@@ -103,10 +103,10 @@
       <div class="eq-sep"></div>
       <div class="eq-row">
         <span class="eq-label">Simplified (k const):</span>
-        <span class="eq-main">$\dfrac{\partial T}{\partial t} = \alpha\,\nabla^2 T$</span>
+        <span class="eq-main">$\dfrac{\partial T}{\partial t} = \alpha\,\nabla^2 T + S$</span>
         <span class="eq-comment">$\alpha = k\,/\,(\rho\,c_p)$</span>
       </div>
-      <div class="eq-note">where $\rho$ (kg m⁻³) is density, $c_p$ (J kg⁻¹ K⁻¹) is specific heat capacity, and $\alpha$ (m² s⁻¹) is the <strong>thermal diffusivity</strong> — the ratio of a material's ability to conduct heat to its ability to store it.</div>
+      <div class="eq-note">where $\rho$ (g mm⁻³) is density, $c_p$ (mJ g⁻¹ °C⁻¹) is specific heat capacity, and $\alpha$ (mm² s⁻¹) is the <strong>thermal diffusivity</strong> — the ratio of a material's ability to conduct heat to its ability to store it. $S = \dot{Q}_\text{vol}/(\rho c_p)$ [°C s⁻¹] is the uniform volumetric source rate: $S > 0$ heats the domain, $S < 0$ cools it, and $S = 0$ recovers the source-free equation.</div>
     </div>
 
     <p>For one-dimensional problems, the Laplacian $\nabla^2 T$ takes different forms depending on the coordinate system. Each geometry arises naturally in physical problems:</p>
@@ -114,57 +114,76 @@
     <div class="eq-block">
       <div class="eq-row">
         <span class="eq-label">Cartesian (x):</span>
-        <span class="eq-main">$\dfrac{\partial T}{\partial t} = \alpha\dfrac{\partial^2 T}{\partial x^2}$</span>
+        <span class="eq-main">$\dfrac{\partial T}{\partial t} = \alpha\dfrac{\partial^2 T}{\partial x^2} + S$</span>
         <span class="eq-comment">plane wall, slab</span>
       </div>
       <div class="eq-sep"></div>
       <div class="eq-row">
         <span class="eq-label">Cylindrical (r):</span>
-        <span class="eq-main">$\dfrac{\partial T}{\partial t} = \dfrac{\alpha}{r}\dfrac{\partial}{\partial r}\!\left(r\dfrac{\partial T}{\partial r}\right)$</span>
+        <span class="eq-main">$\dfrac{\partial T}{\partial t} = \dfrac{\alpha}{r}\dfrac{\partial}{\partial r}\!\left(r\dfrac{\partial T}{\partial r}\right) + S$</span>
         <span class="eq-comment">long rod, pipe wall</span>
       </div>
       <div class="eq-row" style="padding-left:80px;font-size:.9em">
-        <span class="eq-main" style="color:var(--dim)">$= \alpha\!\left(\dfrac{\partial^2 T}{\partial r^2} + \dfrac{1}{r}\dfrac{\partial T}{\partial r}\right)$</span>
+        <span class="eq-main" style="color:var(--dim)">$= \alpha\!\left(\dfrac{\partial^2 T}{\partial r^2} + \dfrac{1}{r}\dfrac{\partial T}{\partial r}\right) + S$</span>
       </div>
       <div class="eq-sep"></div>
       <div class="eq-row">
         <span class="eq-label">Spherical (r):</span>
-        <span class="eq-main">$\dfrac{\partial T}{\partial t} = \dfrac{\alpha}{r^2}\dfrac{\partial}{\partial r}\!\left(r^2\dfrac{\partial T}{\partial r}\right)$</span>
+        <span class="eq-main">$\dfrac{\partial T}{\partial t} = \dfrac{\alpha}{r^2}\dfrac{\partial}{\partial r}\!\left(r^2\dfrac{\partial T}{\partial r}\right) + S$</span>
         <span class="eq-comment">sphere, droplet</span>
       </div>
       <div class="eq-row" style="padding-left:80px;font-size:.9em">
-        <span class="eq-main" style="color:var(--dim)">$= \alpha\!\left(\dfrac{\partial^2 T}{\partial r^2} + \dfrac{2}{r}\dfrac{\partial T}{\partial r}\right)$</span>
+        <span class="eq-main" style="color:var(--dim)">$= \alpha\!\left(\dfrac{\partial^2 T}{\partial r^2} + \dfrac{2}{r}\dfrac{\partial T}{\partial r}\right) + S$</span>
       </div>
-      <div class="eq-note">The cylindrical and spherical forms are radial ($r\colon 0 \to R$), appropriate when there is angular symmetry. The extra $1/r$ and $2/r$ terms account for the diverging cross-sectional area in each geometry. Cylindrical axial transport (along $z$) reduces to the Cartesian equation.</div>
+      <div class="eq-note">The cylindrical and spherical forms are radial ($r\colon 0 \to R$), appropriate when there is angular symmetry. The extra $1/r$ and $2/r$ terms account for the diverging cross-sectional area in each geometry. Cylindrical axial transport (along $z$) reduces to the Cartesian equation. The source term $S$ shifts the steady-state profile in all geometries (see below).</div>
     </div>
 
-    <p><strong>Steady-state forms.</strong> When $\partial T/\partial t = 0$, each equation reduces to an ODE. In Cartesian geometry the steady-state profile is simply linear. In cylindrical geometry it is logarithmic ($T \propto \ln r + C$), and in spherical geometry it is hyperbolic ($T \propto -1/r + C$). These analytical solutions serve as exact benchmarks for validating the numerical solver.</p>
+    <p><strong>Steady-state forms.</strong> When $\partial T/\partial t = 0$, each equation reduces to an ODE whose solution depends on the coordinate system, the domain type (solid vs. annular/hollow), and whether $S \neq 0$. In Cartesian geometry with $S = 0$ the profile is linear; with $S \neq 0$ it becomes parabolic ($T = A + Bx - Sx^2/(2\alpha)$). For solid radial domains (inner boundary at $r = 0$), regularity requires the coefficient of the singular term to vanish, so the source-free steady state is spatially uniform ($T = \text{const}$). For annular/hollow domains (inner boundary at $r = r_0 > 0$), the coordinate singularity is absent and both integration constants are free: the hollow-cylinder steady state is logarithmic ($T = A + B\ln r$), and the hollow-sphere steady state is hyperbolic ($T = A + B/r$). These analytical solutions serve as exact benchmarks for validating the numerical solver.</p>
 
-    <p><strong>Boundary conditions.</strong> The heat equation is a second-order PDE and requires one condition at each spatial boundary. Two physical types are supported:</p>
+    <p><strong>Boundary conditions.</strong> The heat equation is a second-order PDE and requires one condition at each spatial boundary. Four physical types are supported:</p>
 
     <div class="eq-block">
       <div class="eq-row">
         <span class="eq-label">Dirichlet:</span>
         <span class="eq-main">$T\big|_\Gamma = T_\text{prescribed}$</span>
-        <span class="eq-comment">fixed temperature (K)</span>
+        <span class="eq-comment">fixed temperature (°C)</span>
       </div>
       <div class="eq-sep"></div>
       <div class="eq-row">
         <span class="eq-label">Neumann:</span>
         <span class="eq-main">$-k\left.\dfrac{\partial T}{\partial n}\right|_\Gamma = q_\text{prescribed}$</span>
-        <span class="eq-comment">fixed heat flux (W m⁻²)</span>
+        <span class="eq-comment">fixed heat flux (W mm⁻²)</span>
       </div>
-      <div class="eq-note">$n$ denotes the outward unit normal. A Neumann value of $q = 0$ describes a perfectly insulated (adiabatic) surface. For radial geometries (cylindrical/radial, spherical), the inner boundary at $r = 0$ must be Neumann with $q = 0$ to enforce the physical symmetry condition $\partial T/\partial r\big|_{r=0} = 0$.</div>
+      <div class="eq-sep"></div>
+      <div class="eq-row">
+        <span class="eq-label">Robin (convective):</span>
+        <span class="eq-main">$-k\left.\dfrac{\partial T}{\partial n}\right|_\Gamma = h\!\left(T - T_\infty\right)$</span>
+        <span class="eq-comment">$h$ in W mm⁻² °C⁻¹</span>
+      </div>
+      <div class="eq-row" style="padding-left:80px;font-size:.9em">
+        <span class="eq-main" style="color:var(--dim)">$h \geq 0$,&ensp;$T_\infty$ = ambient temperature (°C)</span>
+      </div>
+      <div class="eq-sep"></div>
+      <div class="eq-row">
+        <span class="eq-label">Radiation:</span>
+        <span class="eq-main">$-k\left.\dfrac{\partial T}{\partial n}\right|_\Gamma = \varepsilon\sigma\!\left(T_K^4 - T_{\infty,K}^4\right)$</span>
+        <span class="eq-comment">Stefan-Boltzmann</span>
+      </div>
+      <div class="eq-row" style="padding-left:80px;font-size:.9em">
+        <span class="eq-main" style="color:var(--dim)">$\varepsilon \in [0,1]$,&ensp;$\sigma = 5.67\times10^{-14}\ \mathrm{W\ mm^{-2}\ K^{-4}}$;&ensp;temperatures in Kelvin</span>
+      </div>
+      <div class="eq-note">$n$ denotes the outward unit normal. A Neumann value of $q = 0$ describes a perfectly insulated (adiabatic) surface. For solid radial geometries the inner boundary at $r = 0$ is automatically assigned a symmetry condition ($\partial T/\partial r\big|_{r=0} = 0$, equivalent to Neumann $q = 0$); this condition is removed when the domain is switched to annular mode, leaving both boundaries free. Robin and Radiation BCs are implemented via second-order ghost-point substitution (see §3). The nonlinear radiation BC is solved using Picard iteration at steady state.</div>
     </div>
 
     <table class="param-table" style="margin-top:24px">
       <thead><tr><th>Symbol</th><th>Value (default)</th><th>Unit</th><th>Description</th></tr></thead>
       <tbody>
-        <tr><td>$\alpha$</td><td>$1.0 \times 10^{-4}$</td><td>m² s⁻¹</td><td>Thermal diffusivity (directly specified or computed as $k/\rho c_p$)</td></tr>
-        <tr><td>$k$</td><td>200</td><td>W m⁻¹ K⁻¹</td><td>Thermal conductivity (aluminium ≈ 205, steel ≈ 50, PDMS ≈ 0.15)</td></tr>
-        <tr><td>$\rho$</td><td>8000</td><td>kg m⁻³</td><td>Mass density</td></tr>
-        <tr><td>$c_p$</td><td>500</td><td>J kg⁻¹ K⁻¹</td><td>Specific heat capacity at constant pressure</td></tr>
-        <tr><td>$L$</td><td>0.1</td><td>m</td><td>Domain length (or outer radius $R$ for radial cases)</td></tr>
+        <tr><td>$\alpha$</td><td>$1.17 \times 10^{-2}$</td><td>mm² s⁻¹</td><td>Thermal diffusivity (directly specified or computed as $k/\rho c_p$)</td></tr>
+        <tr><td>$k$</td><td>$2.37 \times 10^{-1}$</td><td>W mm⁻¹ °C⁻¹</td><td>Thermal conductivity (aluminium ≈ 0.237, steel ≈ 0.050, PDMS ≈ 0.00015)</td></tr>
+        <tr><td>$\rho$</td><td>$2.70 \times 10^{-3}$</td><td>g mm⁻³</td><td>Mass density (aluminium ≈ 2.70×10⁻³, steel ≈ 7.85×10⁻³)</td></tr>
+        <tr><td>$c_p$</td><td>$900$</td><td>mJ g⁻¹ °C⁻¹</td><td>Specific heat capacity at constant pressure (aluminium ≈ 900, steel ≈ 500)</td></tr>
+        <tr><td>$S$</td><td>$0$</td><td>°C s⁻¹</td><td>Volumetric source rate $= \dot{Q}_\text{vol}/(\rho c_p)$; positive heats, negative cools</td></tr>
+        <tr><td>$L$</td><td>$100$</td><td>mm</td><td>Domain length (or outer radius $R$ for radial cases)</td></tr>
       </tbody>
     </table>
   </div>
@@ -185,14 +204,14 @@
     <div class="eq-block">
       <div class="eq-row">
         <span class="eq-label">Interior update:</span>
-        <span class="eq-main">$T_i^{n+1} = T_i^n + r\!\left(T_{i+1}^n - 2T_i^n + T_{i-1}^n\right)$</span>
+        <span class="eq-main">$T_i^{n+1} = T_i^n + r\!\left(T_{i+1}^n - 2T_i^n + T_{i-1}^n\right) + S\,\Delta t$</span>
       </div>
       <div class="eq-row">
         <span class="eq-label">Mesh ratio:</span>
         <span class="eq-main">$r = \alpha\,\Delta t\,/\,\Delta x^2$</span>
         <span class="eq-comment">dimensionless</span>
       </div>
-      <div class="eq-note">The superscript $n$ denotes the current time level; $i$ is the spatial index. The scheme is explicit — the new value at each node is computed entirely from known values at the previous time step, requiring no linear system solve for each time step.</div>
+      <div class="eq-note">The superscript $n$ denotes the current time level; $i$ is the spatial index. The $S\,\Delta t$ term is the explicit source contribution: each node gains or loses $S\,\Delta t$ degrees per time step. The scheme is explicit — all quantities on the right-hand side are known at time level $n$.</div>
     </div>
 
     <p><strong>Cylindrical and spherical coordinates.</strong> Expanding the divergence form of the radial equations and applying central differences to both the second-derivative and first-derivative (curvature) terms:</p>
@@ -242,6 +261,44 @@
       <div class="eq-note">Substituting the ghost values into the standard second-order stencil gives a second-order-accurate Neumann update at the boundary — no first-order one-sided differences are needed.</div>
     </div>
 
+    <p><strong>Robin boundary conditions — ghost-point method.</strong> A convective (Robin) BC $-k(\partial T/\partial n)|_\Gamma = h(T - T_\infty)$ is treated analogously to Neumann. The ghost value is set by enforcing the BC on the centred derivative at the boundary node:</p>
+
+    <div class="eq-block">
+      <div class="eq-row">
+        <span class="eq-label">Left (x=0), ghost:</span>
+        <span class="eq-main">$T_{-1} = T_1 + \dfrac{2\,\Delta x\,h}{k}\!\left(T_0 - T_\infty\right)$</span>
+        <span class="eq-comment">$h \geq 0$</span>
+      </div>
+      <div class="eq-row">
+        <span class="eq-label">Right (x=L), ghost:</span>
+        <span class="eq-main">$T_N = T_{N-2} - \dfrac{2\,\Delta x\,h}{k}\!\left(T_{N-1} - T_\infty\right)$</span>
+        <span class="eq-comment">$h \geq 0$</span>
+      </div>
+      <div class="eq-note">Because $h$ is constant, the ghost value depends linearly on the boundary temperature — no iteration is required at the transient step. Substituting into the interior stencil applied at the boundary node yields a second-order-accurate Robin update.</div>
+    </div>
+
+    <p><strong>Radiation boundary conditions — ghost-point and Picard iteration.</strong> A Stefan-Boltzmann radiative BC $-k(\partial T/\partial n)|_\Gamma = \varepsilon\sigma(T_K^4 - T_{\infty,K}^4)$ (temperatures in Kelvin) is nonlinear in $T$ and is handled differently for transient and steady-state cases:</p>
+
+    <div class="eq-block">
+      <div class="eq-row">
+        <span class="eq-label">Transient (explicit):</span>
+        <span class="eq-main">$T_{-1}^n = T_1^n + \dfrac{2\,\Delta x\,\varepsilon\sigma}{k}\!\left[(T_{0,K}^n)^4 - T_{\infty,K}^4\right]$</span>
+        <span class="eq-comment">left ghost, explicit</span>
+      </div>
+      <div class="eq-sep"></div>
+      <div class="eq-row">
+        <span class="eq-label">Steady-state (Picard):</span>
+        <span class="eq-main">$h_\text{eff} = 4\varepsilon\sigma\,T_{\text{ref},K}^3$</span>
+        <span class="eq-comment">linearised conductance</span>
+      </div>
+      <div class="eq-row">
+        <span class="eq-label"></span>
+        <span class="eq-main">$T_{\infty,\text{eff}} = T_\text{ref} - \dfrac{T_{\text{ref},K}^4 - T_{\infty,K}^4}{4\,T_{\text{ref},K}^3}$</span>
+        <span class="eq-comment">effective ambient (°C)</span>
+      </div>
+      <div class="eq-note">At steady state, the nonlinear $\varepsilon\sigma T^4$ term is linearised around the current boundary temperature $T_\text{ref}$ (Picard iteration): each pass solves a Robin system with $h_\text{eff}$ and $T_{\infty,\text{eff}}$ computed from $T_\text{ref}$, then updates $T_\text{ref}$ from the new boundary value. The process repeats until $\Delta T < 1\times10^{-3}$ °C or 60 passes are reached. For the transient stepper the ghost value is evaluated explicitly using boundary temperatures from the previous time step, introducing an $O(\Delta t)$ splitting error that is acceptable for the explicit scheme.</div>
+    </div>
+
     <p><strong>Von Neumann stability analysis.</strong> The explicit scheme is conditionally stable. Substituting a Fourier mode $T_i^n = \xi^n e^{ik_i\Delta x}$ into the update equation and requiring the amplification factor $|\xi| \leq 1$ yields:</p>
 
     <div class="eq-block">
@@ -263,7 +320,18 @@
       <div class="eq-note">The more restrictive limits for radial geometries arise from the larger coefficients at the $r = 0$ origin node (factor 4 and 6 vs. 2 in Cartesian). The simulator automatically enforces these limits and warns when the requested $\Delta t$ exceeds the maximum stable value.</div>
     </div>
 
-    <p><strong>Steady-state solver — Thomas algorithm.</strong> Setting $\partial T/\partial t = 0$ converts the PDE to a system of linear algebraic equations with a tridiagonal coefficient matrix. This is solved exactly in $O(N)$ operations using the Thomas algorithm (tridiagonal matrix algorithm), providing the analytical steady-state solution as an overlay on the transient simulation. In Cartesian geometry the steady state is a linear profile; in cylindrical geometry it is logarithmic; in spherical geometry it is of the form $T = A - B/r$.</p>
+    <p><strong>Steady-state solver — Thomas algorithm.</strong> Setting $\partial T/\partial t = 0$ converts the PDE to a system of linear algebraic equations with a tridiagonal coefficient matrix. This is solved exactly in $O(N)$ operations using the Thomas algorithm (tridiagonal matrix algorithm), providing the analytical steady-state solution as an overlay on the transient simulation. Profile shapes depend on geometry, domain mode, and the source term $S$:</p>
+
+    <ul style="margin:8px 0 8px 20px;line-height:1.7">
+      <li><strong>Cartesian, $S = 0$:</strong> linear profile $T = A + Bx$.</li>
+      <li><strong>Cartesian, $S \neq 0$:</strong> parabolic profile $T = A + Bx - \tfrac{S}{2\alpha}x^2$.</li>
+      <li><strong>Cylindrical radial, solid ($S = 0$):</strong> $T = \text{const}$ (singularity at $r = 0$ forces $C_1 = 0$).</li>
+      <li><strong>Cylindrical radial, annular ($S = 0$):</strong> logarithmic profile $T = A + B\ln r$.</li>
+      <li><strong>Spherical radial, solid ($S = 0$):</strong> $T = \text{const}$ (singularity at $r = 0$ forces $C_1 = 0$).</li>
+      <li><strong>Spherical radial, annular ($S = 0$):</strong> hyperbolic profile $T = A + B/r$.</li>
+    </ul>
+
+    <p>When $S \neq 0$ the radial steady states also acquire a parabolic correction. When a Radiation BC is active, the boundary nonlinearity is handled via Picard iteration as described above.</p>
   </div>
 
   <div class="callout callout-amber">

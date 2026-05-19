@@ -19,7 +19,7 @@ An interactive browser-based solver for the one-dimensional heat (thermal diffus
 - **Heat flux plot** — live panel below the temperature canvas showing q(x, t) = −k ∂T/∂x computed by central finite differences (exact BC values at boundaries); steady-state flux overlay shown when SS mode is active
 - **Space–time colormap (Hovmöller diagram)** — rolling pixel-buffer canvas mapping T(x, t) to a blue→cyan→yellow→red colormap; y-axis spans [0, Total Time] with the simulation filling upward from t = 0
 - **Preset configurations** — six one-click setups covering common physical scenarios (hot/cold walls, insulated slab with source, convective cooling, solid cylinder, hollow cylinder, sphere with convection)
-- **CSV export** — download the current T(x) and q(x) profiles (plus steady-state columns if the SS overlay is active) as a commented CSV file with simulation metadata in the header
+- **CSV export** — three capture modes: **Current snapshot** (one row per node at the current time, with optional T_ss/q_ss columns when the steady-state overlay is active); **All time steps** (records T and q at every physics step Δt, wide-format output); **Every N seconds** (captures at a user-specified time interval during the run, same wide format). All modes support **spatial subsampling** via a Δx export field (0 = all nodes; otherwise only the nodes nearest to 0, Δx, 2Δx, … are written). Wide-format files use rows = time points, columns = `T_<x>mm` then `q_<x>mm`. All files include a commented metadata header.
 - **Configurable material properties** — specify thermal diffusivity α directly, or derive it from conductivity k, density ρ, and specific heat cₚ
 - **Accessibility panel** — dark/light mode, three font sizes, and three font families, all persisted via `localStorage`
 - **Zero dependencies** — single HTML + CSS, runs entirely in the browser
@@ -92,11 +92,11 @@ The tighter limits for radial geometries arise from the larger stencil coefficie
 
 **Steady-state solver** — setting ∂T/∂t = 0 yields a tridiagonal linear system solved in O(N) operations using the Thomas algorithm. Profile shapes by geometry and domain mode:
 
-| Geometry | Solid | Annular / Hollow |
-|---|---|---|
-| Cartesian / Cyl. axial | T = A + Bx (linear, or parabolic when S ≠ 0) | same |
-| Cylindrical radial | T = const (C₁ = 0 for finiteness) | T = A + B ln(r) |
-| Spherical radial | T = const (C₁ = 0 for finiteness) | T = A + B/r |
+| Geometry | Solid, S = 0 | Solid, S ≠ 0 | Annular, S = 0 | Annular, S ≠ 0 |
+|---|---|---|---|---|
+| Cartesian / Cyl. axial | T = A + Bx | T = A + Bx − Sx²/(2α) | same | same |
+| Cylindrical radial | T = const (C₁ = 0) | parabolic + const | T = A + B ln(r) | parabolic + B ln(r) |
+| Spherical radial | T = const (C₁ = 0) | parabolic + const | T = A + B/r | parabolic + B/r |
 
 ---
 
@@ -120,7 +120,10 @@ Open `index.html` in any modern web browser. No build step or server required.
 | **Run / Pause** | Start or pause the simulation |
 | **Reset** | Reset to initial conditions |
 | **Steady State** | Compute and overlay the analytical steady-state solution |
-| **CSV** | Download current T(x) and q(x) as a CSV; includes T_ss and q_ss columns when the steady-state overlay is active |
+| **CSV — Time mode** | *Current snapshot* — exports T(x) and q(x) at the current time (one row per node); *All time steps* — captures every physics step (wide format); *Every N seconds* — captures at a fixed export interval (wide format) |
+| **CSV — Δt export** | Time interval (s) between captures in *Every N seconds* mode |
+| **CSV — Δx export** | Spatial sampling interval (mm); 0 = all nodes; > 0 = only nodes nearest to 0, Δx, 2Δx, … |
+| **CSV** | Download the export file; *Current snapshot* mode appends T_ss and q_ss columns when the steady-state overlay is active |
 
 ### Preset scenarios
 
