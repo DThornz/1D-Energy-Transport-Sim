@@ -12,6 +12,7 @@ An interactive browser-based solver for the one-dimensional heat (thermal diffus
 - **Solid and hollow/annular geometry modes** — radial geometries (cylindrical and spherical) can be run as solid (r = 0 → R, inner symmetry enforced) or hollow/annular (r₀ → R, both boundaries fully free), enabling logarithmic and hyperbolic steady-state profiles
 - **Full boundary condition support** — independent Dirichlet (fixed temperature), Neumann (fixed heat flux), or Robin (convective: −k∂T/∂n = h(T − T∞)) conditions at each boundary; symmetry at r = 0 automatically enforced in solid mode
 - **Uniform heat source / sink** — specify a volumetric source rate S (°C s⁻¹ = Q̇_vol/(ρcₚ)) applied to every interior node; affects both transient evolution and the analytical steady-state solution (parabolic SS profiles when S ≠ 0)
+- **Non-uniform initial conditions** — four initial temperature profile types: Uniform (flat T₀), Linear Ramp (T_left → T_right), Step (sharp jump at a user-specified position), and Gaussian (bell-curve hotspot with controllable centre and width, all positions as % of domain length)
 - **Real-time simulation** — explicit forward-Euler / central-difference finite difference scheme with per-frame canvas rendering
 - **Von Neumann stability enforcement** — maximum stable Δt computed automatically for each geometry; time step capped with a visual warning when the user-requested value would cause instability
 - **Analytical steady-state overlay** — exact steady-state profile solved via the Thomas algorithm (O(N) tridiagonal solver) and rendered as a dashed overlay
@@ -111,6 +112,7 @@ Open `index.html` in any modern web browser. No build step or server required.
 | **α, k, ρ, cₚ** | Material thermal properties (α overrides the computed value only if changed independently) |
 | **BC Type + Value** | Dirichlet (°C), Neumann (W mm⁻²), or Robin (h in W mm⁻² °C⁻¹ + T∞ in °C) at each boundary |
 | **S (source/sink)** | Uniform volumetric source rate in °C s⁻¹; S = Q̇_vol/(ρcₚ); positive = heating, 0 = off |
+| **IC Type** | Uniform, Linear Ramp, Step, or Gaussian initial temperature profile; parameters appear contextually |
 | **T₀** | Uniform initial temperature |
 | **Δt** | Requested time step (automatically capped at the stability limit) |
 | **Run / Pause** | Start or pause the simulation |

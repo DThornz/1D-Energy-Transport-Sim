@@ -399,10 +399,11 @@
 
         <div class="bc-sub" id="bcLeftLabel">Left / Inner &nbsp;(x = 0)</div>
         <div class="ctrl-row" style="margin-bottom:4px">
-          <select class="ctrl-select" id="bcLeftType" style="width:120px" title="Dirichlet = fixed T, Neumann = fixed flux, Robin = convection">
+          <select class="ctrl-select" id="bcLeftType" style="width:120px" title="Dirichlet = fixed T, Neumann = fixed flux, Robin = convection, Radiation = Stefan-Boltzmann">
             <option value="dirichlet">Dirichlet (T)</option>
             <option value="neumann">Neumann (q)</option>
             <option value="robin">Robin (h, T∞)</option>
+            <option value="radiation">Radiation (ε, T∞)</option>
           </select>
           <input type="number" class="ctrl-num" id="bcLeftValue" value="100" step="1">
           <span class="ctrl-unit" id="bcLeftUnit">°C</span>
@@ -419,6 +420,7 @@
             <option value="dirichlet">Dirichlet (T)</option>
             <option value="neumann">Neumann (q)</option>
             <option value="robin">Robin (h, T∞)</option>
+            <option value="radiation">Radiation (ε, T∞)</option>
           </select>
           <input type="number" class="ctrl-num" id="bcRightValue" value="20" step="1">
           <span class="ctrl-unit" id="bcRightUnit">°C</span>
@@ -819,11 +821,14 @@ function enforceBCs() {
         : isAxial ? 'Right / Outer  (z = L)' : 'Right / Outer  (x = L)';
   }
   elBcLUnit.textContent = bcLType === 'dirichlet' ? '°C'
-                        : bcLType === 'robin'     ? 'W mm⁻² °C⁻¹' : 'W mm⁻²';
+                        : bcLType === 'robin'     ? 'W mm⁻² °C⁻¹'
+                        : bcLType === 'radiation' ? '(0–1)'  : 'W mm⁻²';
   elBcRUnit.textContent = bcRType === 'dirichlet' ? '°C'
-                        : bcRType === 'robin'     ? 'W mm⁻² °C⁻¹' : 'W mm⁻²';
-  elBcLRobinRow.style.display = (bcLType === 'robin' && !needsSymmetry()) ? '' : 'none';
-  elBcRRobinRow.style.display = bcRType === 'robin' ? '' : 'none';
+                        : bcRType === 'robin'     ? 'W mm⁻² °C⁻¹'
+                        : bcRType === 'radiation' ? '(0–1)'  : 'W mm⁻²';
+  const lNeedsRow = (bcLType === 'robin' || bcLType === 'radiation') && !needsSymmetry();
+  elBcLRobinRow.style.display = lNeedsRow ? '' : 'none';
+  elBcRRobinRow.style.display = (bcRType === 'robin' || bcRType === 'radiation') ? '' : 'none';
 }
 
 function updateGeomRows() {
@@ -943,6 +948,9 @@ function applyDirichlet(arr) {
   if (bcRType === 'dirichlet') arr[N - 1] = bcRVal;
 }
 
+// Stefan-Boltzmann constant in simulator units: W mm⁻² K⁻⁴
+const SIGMA_SB = 5.670374419e-14;
+
 // ── Time stepping ───────────────────────────────────────
 function timeStep(dt) {
   const n = N, Tn = T, Tnew = new Float64Array(n);
@@ -952,13 +960,21 @@ function timeStep(dt) {
   // q_into_left/k: effective flux ratio entering domain at left boundary
   function leftQ(T0n) {
     if (bcLType === 'neumann') return bcLVal / kCond;
-    if (bcLType === 'robin')   return bcLVal * (bcLTinf - T0n) / kCond; // h*(T∞-T)/k
+    if (bcLType === 'robin')   return bcLVal * (bcLTinf - T0n) / kCond;
+    if (bcLType === 'radiation') {
+      const TK = T0n + 273.15, T8K = bcLTinf + 273.15;
+      return bcLVal * SIGMA_SB * (T8K**4 - TK**4) / kCond; // εσ(T∞⁴−T⁴)/k, into domain
+    }
     return 0;
   }
   // q_out_right/k: effective flux ratio leaving domain at right boundary
   function rightQ(TNn) {
     if (bcRType === 'neumann') return bcRVal / kCond;
-    if (bcRType === 'robin')   return bcRVal * (TNn - bcRTinf) / kCond; // h*(T-T∞)/k
+    if (bcRType === 'robin')   return bcRVal * (TNn - bcRTinf) / kCond;
+    if (bcRType === 'radiation') {
+      const TK = TNn + 273.15, T8K = bcRTinf + 273.15;
+      return bcRVal * SIGMA_SB * (TK**4 - T8K**4) / kCond; // εσ(T⁴−T∞⁴)/k, out of domain
+    }
     return 0;
   }
 
@@ -1043,134 +1059,147 @@ function timeStep(dt) {
   applyDirichlet(T);
 }
 
-// ── Steady-state solver (Thomas algorithm) ──────────────
+// ── Steady-state solver (Thomas algorithm + Picard for radiation) ──────────
 function solveSS() {
-  const n = N;
-  const a = new Float64Array(n), b = new Float64Array(n),
-        c = new Float64Array(n), d = new Float64Array(n);
+  const hasRadiation = bcLType === 'radiation' || bcRType === 'radiation';
+  // Effective Robin params — overridden each Picard iteration for radiation BCs
+  let hLe = bcLVal, tLe = bcLTinf; // left  effective h / T∞
+  let hRe = bcRVal, tRe = bcRTinf; // right effective h / T∞
 
-  // PDE RHS for SS: ∇²T = -S/α  →  stencil·T = srcRHS  (non-Dirichlet boundary rows included)
-  const srcRHS = (srcS !== 0 && alpha > 0) ? -(srcS / alpha) * dx * dx : 0;
+  // Linearise radiation around Tref_K: h_eff = 4εσTref_K³, T∞_eff = Tref − (Tref_K⁴−T∞_K⁴)/(4Tref_K³)
+  function radLinL(TrefC) {
+    const TK = TrefC + 273.15, T8K = bcLTinf + 273.15;
+    hLe = bcLVal * SIGMA_SB * 4 * TK**3;
+    tLe = TrefC - (TK**4 - T8K**4) / (4 * TK**3);
+  }
+  function radLinR(TrefC) {
+    const TK = TrefC + 273.15, T8K = bcRTinf + 273.15;
+    hRe = bcRVal * SIGMA_SB * 4 * TK**3;
+    tRe = TrefC - (TK**4 - T8K**4) / (4 * TK**3);
+  }
 
-  if (coordSys === 'cartesian' || (coordSys === 'cylindrical' && cylMode === 'axial')) {
-    // Interior: T[i-1] - 2T[i] + T[i+1] = srcRHS
-    for (let i = 1; i < n-1; i++) { a[i]=1; b[i]=-2; c[i]=1; d[i]=srcRHS; }
+  // One Thomas solve with current effective params
+  function thomasSolve() {
+    const n = N;
+    const a = new Float64Array(n), b = new Float64Array(n),
+          c = new Float64Array(n), d = new Float64Array(n);
+    const srcRHS = (srcS !== 0 && alpha > 0) ? -(srcS / alpha) * dx * dx : 0;
 
-    // Left BC (ghost-point substituted into the PDE at node 0)
-    if (bcLType === 'dirichlet') {
-      b[0]=1; c[0]=0; d[0]=bcLVal;
-    } else if (bcLType === 'neumann') {
-      // ghost: T[-1] = T[1] + 2dx·q/k  →  2T[1] - 2T[0] = srcRHS - 2dx·q/k
-      b[0]=-2; c[0]=2; d[0]=srcRHS - 2*dx*bcLVal/kCond;
-    } else { // Robin: h·(T∞ - T[0])/k replaces q/k
-      const hk = bcLVal*dx/kCond;
-      b[0]=-(2+2*hk); c[0]=2; d[0]=srcRHS - 2*hk*bcLTinf;
-    }
-
-    // Right BC (ghost-point substituted into the PDE at node n-1)
-    if (bcRType === 'dirichlet') {
-      a[n-1]=0; b[n-1]=1; d[n-1]=bcRVal;
-    } else if (bcRType === 'neumann') {
-      // ghost: T[n] = T[n-2] - 2dx·q/k  →  2T[n-2] - 2T[n-1] = srcRHS + 2dx·q/k
-      a[n-1]=2; b[n-1]=-2; d[n-1]=srcRHS + 2*dx*bcRVal/kCond;
-    } else { // Robin
-      const hk = bcRVal*dx/kCond;
-      a[n-1]=2; b[n-1]=-(2+2*hk); d[n-1]=srcRHS - 2*hk*bcRTinf;
-    }
-
-  } else if (coordSys === 'cylindrical' && cylMode === 'radial') {
-    // Interior: (1-s)·T[i-1] - 2T[i] + (1+s)·T[i+1] = srcRHS, s = dx/(2r)
-    for (let i = 1; i < n-1; i++) {
-      const s = dx/(2*grid[i]);
-      a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=srcRHS;
-    }
-
-    // Inner BC
-    if (radialMode === 'solid') {
-      // L'Hôpital limit: 4(T[1]-T[0])/dx² = -S/α
-      b[0]=-4; c[0]=4; d[0]=srcRHS;
-    } else {
-      const s0 = dx/(2*grid[0]);
+    if (coordSys === 'cartesian' || (coordSys === 'cylindrical' && cylMode === 'axial')) {
+      for (let i = 1; i < n-1; i++) { a[i]=1; b[i]=-2; c[i]=1; d[i]=srcRHS; }
+      // Left
       if (bcLType === 'dirichlet') {
         b[0]=1; c[0]=0; d[0]=bcLVal;
       } else if (bcLType === 'neumann') {
-        // (1-s0)·T[-1] - 2T[0] + (1+s0)·T[1] = srcRHS, ghost: T[-1] = T[1] + 2dx·q/k
-        b[0]=-2; c[0]=2; d[0]=srcRHS - (1-s0)*2*dx*bcLVal/kCond;
-      } else { // Robin
-        const hk = bcLVal*dx/kCond;
-        b[0]=-(2+(1-s0)*2*hk); c[0]=2; d[0]=srcRHS - (1-s0)*2*hk*bcLTinf;
+        b[0]=-2; c[0]=2; d[0]=srcRHS - 2*dx*bcLVal/kCond;
+      } else { // Robin or Radiation (linearised)
+        const hk = hLe*dx/kCond;
+        b[0]=-(2+2*hk); c[0]=2; d[0]=srcRHS - 2*hk*tLe;
+      }
+      // Right
+      if (bcRType === 'dirichlet') {
+        a[n-1]=0; b[n-1]=1; d[n-1]=bcRVal;
+      } else if (bcRType === 'neumann') {
+        a[n-1]=2; b[n-1]=-2; d[n-1]=srcRHS + 2*dx*bcRVal/kCond;
+      } else { // Robin or Radiation (linearised)
+        const hk = hRe*dx/kCond;
+        a[n-1]=2; b[n-1]=-(2+2*hk); d[n-1]=srcRHS - 2*hk*tRe;
+      }
+
+    } else if (coordSys === 'cylindrical' && cylMode === 'radial') {
+      for (let i = 1; i < n-1; i++) {
+        const s = dx/(2*grid[i]);
+        a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=srcRHS;
+      }
+      if (radialMode === 'solid') {
+        b[0]=-4; c[0]=4; d[0]=srcRHS;
+      } else {
+        const s0 = dx/(2*grid[0]);
+        if (bcLType === 'dirichlet') {
+          b[0]=1; c[0]=0; d[0]=bcLVal;
+        } else if (bcLType === 'neumann') {
+          b[0]=-2; c[0]=2; d[0]=srcRHS - (1-s0)*2*dx*bcLVal/kCond;
+        } else {
+          const hk = hLe*dx/kCond;
+          b[0]=-(2+(1-s0)*2*hk); c[0]=2; d[0]=srcRHS - (1-s0)*2*hk*tLe;
+        }
+      }
+      if (bcRType === 'dirichlet') {
+        a[n-1]=0; b[n-1]=1; c[n-1]=0; d[n-1]=bcRVal;
+      } else {
+        const sn = dx/(2*grid[n-1]);
+        if (bcRType === 'neumann') {
+          a[n-1]=2; b[n-1]=-2; c[n-1]=0; d[n-1]=srcRHS + (1+sn)*2*dx*bcRVal/kCond;
+        } else {
+          const hk = hRe*dx/kCond;
+          a[n-1]=2; b[n-1]=-(2+(1+sn)*2*hk); c[n-1]=0; d[n-1]=srcRHS - (1+sn)*2*hk*tRe;
+        }
+      }
+
+    } else { // spherical
+      for (let i = 1; i < n-1; i++) {
+        const s = dx/grid[i];
+        a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=srcRHS;
+      }
+      if (radialMode === 'solid') {
+        b[0]=-6; c[0]=6; d[0]=srcRHS;
+      } else {
+        const s0 = dx/grid[0];
+        if (bcLType === 'dirichlet') {
+          b[0]=1; c[0]=0; d[0]=bcLVal;
+        } else if (bcLType === 'neumann') {
+          b[0]=-2; c[0]=2; d[0]=srcRHS - (1-s0)*2*dx*bcLVal/kCond;
+        } else {
+          const hk = hLe*dx/kCond;
+          b[0]=-(2+(1-s0)*2*hk); c[0]=2; d[0]=srcRHS - (1-s0)*2*hk*tLe;
+        }
+      }
+      if (bcRType === 'dirichlet') {
+        a[n-1]=0; b[n-1]=1; c[n-1]=0; d[n-1]=bcRVal;
+      } else {
+        const sn = dx/grid[n-1];
+        if (bcRType === 'neumann') {
+          a[n-1]=2; b[n-1]=-2; c[n-1]=0; d[n-1]=srcRHS + (1+sn)*2*dx*bcRVal/kCond;
+        } else {
+          const hk = hRe*dx/kCond;
+          a[n-1]=2; b[n-1]=-(2+(1+sn)*2*hk); c[n-1]=0; d[n-1]=srcRHS - (1+sn)*2*hk*tRe;
+        }
       }
     }
 
-    // Outer BC — ghost-point substituted into full cylindrical stencil at n-1
-    if (bcRType === 'dirichlet') {
-      a[n-1]=0; b[n-1]=1; c[n-1]=0; d[n-1]=bcRVal;
-    } else {
-      const sn = dx/(2*grid[n-1]);
-      if (bcRType === 'neumann') {
-        // 2T[n-2] - 2T[n-1] = srcRHS + (1+sn)·2dx·q/k
-        a[n-1]=2; b[n-1]=-2; c[n-1]=0; d[n-1]=srcRHS + (1+sn)*2*dx*bcRVal/kCond;
-      } else { // Robin
-        const hk = bcRVal*dx/kCond;
-        a[n-1]=2; b[n-1]=-(2+(1+sn)*2*hk); c[n-1]=0; d[n-1]=srcRHS - (1+sn)*2*hk*bcRTinf;
-      }
+    // Thomas forward sweep
+    const bp = new Float64Array(n), dp = new Float64Array(n);
+    bp[0]=b[0]; dp[0]=d[0];
+    for (let i=1; i<n; i++) {
+      if (Math.abs(bp[i-1]) < 1e-14) return null;
+      const w = a[i] / bp[i-1];
+      bp[i] = b[i] - w*c[i-1];
+      dp[i] = d[i] - w*dp[i-1];
     }
-
-  } else { // spherical
-    // Interior: (1-s)·T[i-1] - 2T[i] + (1+s)·T[i+1] = srcRHS, s = dx/r
-    for (let i = 1; i < n-1; i++) {
-      const s = dx/grid[i];
-      a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=srcRHS;
-    }
-
-    // Inner BC
-    if (radialMode === 'solid') {
-      // L'Hôpital limit: 6(T[1]-T[0])/dx² = -S/α
-      b[0]=-6; c[0]=6; d[0]=srcRHS;
-    } else {
-      const s0 = dx/grid[0];
-      if (bcLType === 'dirichlet') {
-        b[0]=1; c[0]=0; d[0]=bcLVal;
-      } else if (bcLType === 'neumann') {
-        b[0]=-2; c[0]=2; d[0]=srcRHS - (1-s0)*2*dx*bcLVal/kCond;
-      } else { // Robin
-        const hk = bcLVal*dx/kCond;
-        b[0]=-(2+(1-s0)*2*hk); c[0]=2; d[0]=srcRHS - (1-s0)*2*hk*bcLTinf;
-      }
-    }
-
-    // Outer BC — ghost-point substituted into full spherical stencil at n-1
-    if (bcRType === 'dirichlet') {
-      a[n-1]=0; b[n-1]=1; c[n-1]=0; d[n-1]=bcRVal;
-    } else {
-      const sn = dx/grid[n-1];
-      if (bcRType === 'neumann') {
-        // 2T[n-2] - 2T[n-1] = srcRHS + (1+sn)·2dx·q/k
-        a[n-1]=2; b[n-1]=-2; c[n-1]=0; d[n-1]=srcRHS + (1+sn)*2*dx*bcRVal/kCond;
-      } else { // Robin
-        const hk = bcRVal*dx/kCond;
-        a[n-1]=2; b[n-1]=-(2+(1+sn)*2*hk); c[n-1]=0; d[n-1]=srcRHS - (1+sn)*2*hk*bcRTinf;
-      }
-    }
+    if (Math.abs(bp[n-1]) < 1e-14) return null;
+    const Ts = new Float64Array(n);
+    Ts[n-1] = dp[n-1] / bp[n-1];
+    for (let i=n-2; i>=0; i--) Ts[i] = (dp[i] - c[i]*Ts[i+1]) / bp[i];
+    if (bcLType === 'dirichlet') Ts[0] = bcLVal;
+    if (bcRType === 'dirichlet') Ts[n-1] = bcRVal;
+    return Ts;
   }
 
-  // Forward sweep — guard against near-zero pivot (singular = pure Neumann problem)
-  const bp = new Float64Array(n), dp = new Float64Array(n);
-  bp[0]=b[0]; dp[0]=d[0];
-  for (let i=1; i<n; i++) {
-    if (Math.abs(bp[i-1]) < 1e-14) return null; // singular matrix
-    const w = a[i] / bp[i-1];
-    bp[i] = b[i] - w*c[i-1];
-    dp[i] = d[i] - w*dp[i-1];
+  if (!hasRadiation) return thomasSolve();
+
+  // Picard iteration for radiation BCs — linearise around T_ref, iterate to convergence
+  let Ts = T ? T.slice() : new Float64Array(N).fill(T0);
+  for (let iter = 0; iter < 60; iter++) {
+    if (bcLType === 'radiation') radLinL(Ts[0]);
+    if (bcRType === 'radiation') radLinR(Ts[N-1]);
+    const Tnew = thomasSolve();
+    if (!Tnew) return null;
+    // Check convergence: max change < 0.001 °C
+    let maxDiff = 0;
+    for (let i = 0; i < N; i++) maxDiff = Math.max(maxDiff, Math.abs(Tnew[i] - Ts[i]));
+    Ts = Tnew;
+    if (maxDiff < 1e-3) break;
   }
-  // Back substitution
-  if (Math.abs(bp[n-1]) < 1e-14) return null; // singular matrix
-  const Ts = new Float64Array(n);
-  Ts[n-1] = dp[n-1] / bp[n-1];
-  for (let i=n-2; i>=0; i--) Ts[i] = (dp[i] - c[i]*Ts[i+1]) / bp[i];
-  // Enforce Dirichlet exactly
-  if (bcLType === 'dirichlet') Ts[0] = bcLVal;
-  if (bcRType === 'dirichlet') Ts[n-1] = bcRVal;
   return Ts;
 }
 
@@ -1488,17 +1517,23 @@ function computeFlux(Tarr) {
   } else if (bcLType === 'neumann') {
     Q[0] = bcLVal; // exact BC: flux into domain in +x/+r direction
   } else if (bcLType === 'robin') {
-    Q[0] = bcLVal * (bcLTinf - Tarr[0]); // h·(T∞ − T), into domain
+    Q[0] = bcLVal * (bcLTinf - Tarr[0]);
+  } else if (bcLType === 'radiation') {
+    const TK = Tarr[0] + 273.15, T8K = bcLTinf + 273.15;
+    Q[0] = bcLVal * SIGMA_SB * (T8K**4 - TK**4); // εσ(T∞⁴−T⁴), into domain
   } else {
-    Q[0] = -kCond * (Tarr[1] - Tarr[0]) / dx; // Dirichlet: 1st-order FD
+    Q[0] = -kCond * (Tarr[1] - Tarr[0]) / dx;
   }
   // Right boundary
   if (bcRType === 'neumann') {
-    Q[n-1] = bcRVal; // exact BC: flux out in +x/+r direction
+    Q[n-1] = bcRVal;
   } else if (bcRType === 'robin') {
-    Q[n-1] = bcRVal * (Tarr[n-1] - bcRTinf); // h·(T − T∞), out of domain
+    Q[n-1] = bcRVal * (Tarr[n-1] - bcRTinf);
+  } else if (bcRType === 'radiation') {
+    const TK = Tarr[n-1] + 273.15, T8K = bcRTinf + 273.15;
+    Q[n-1] = bcRVal * SIGMA_SB * (TK**4 - T8K**4); // εσ(T⁴−T∞⁴), out of domain
   } else {
-    Q[n-1] = -kCond * (Tarr[n-1] - Tarr[n-2]) / dx; // Dirichlet: 1st-order FD
+    Q[n-1] = -kCond * (Tarr[n-1] - Tarr[n-2]) / dx;
   }
   return Q;
 }
@@ -1999,8 +2034,8 @@ elNpts.addEventListener('input', onGridChange);
 
 function updateMatMode() {
   const isAlpha = elMatMode.value === 'alpha';
-  const needsK  = elBcLType.value === 'neumann' || elBcRType.value === 'neumann'
-               || elBcLType.value === 'robin'   || elBcRType.value === 'robin';
+  const needsK  = ['neumann','robin','radiation'].includes(elBcLType.value)
+               || ['neumann','robin','radiation'].includes(elBcRType.value);
   document.getElementById('rowAlpha').style.display     = isAlpha ? '' : 'none';
   document.getElementById('rowK').style.display         = (!isAlpha || needsK) ? '' : 'none';
   document.getElementById('rowRho').style.display       = isAlpha ? 'none' : '';
