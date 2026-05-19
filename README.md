@@ -15,9 +15,10 @@ An interactive browser-based solver for the one-dimensional heat (thermal diffus
 - **Non-uniform initial conditions** — four initial temperature profile types: Uniform (flat T₀), Linear Ramp (T_left → T_right), Step (sharp jump at a user-specified position), and Gaussian (bell-curve hotspot with controllable centre and width, all positions as % of domain length)
 - **Real-time simulation** — explicit forward-Euler / central-difference finite difference scheme with per-frame canvas rendering
 - **Von Neumann stability enforcement** — maximum stable Δt computed automatically for each geometry; time step capped with a visual warning when the user-requested value would cause instability
+- **t₉₉ ≈ 5τ display** — analytical first-mode time constant τ = L²/(ζ₁²·α) computed from current settings and shown as t₉₉ ≈ 5τ, the time required for 99% convergence to steady state
 - **Analytical steady-state overlay** — exact steady-state profile solved via the Thomas algorithm (O(N) tridiagonal solver) and rendered as a dashed overlay
 - **Heat flux plot** — live panel below the temperature canvas showing q(x, t) = −k ∂T/∂x computed by central finite differences (exact BC values at boundaries); steady-state flux overlay shown when SS mode is active
-- **Space–time colormap (Hovmöller diagram)** — rolling pixel-buffer canvas mapping T(x, t) to a blue→cyan→yellow→red colormap; y-axis spans [0, Total Time] with the simulation filling upward from t = 0
+- **Space–time colormap (Hovmöller diagram)** — rolling pixel-buffer canvas mapping T(x, t) to a blue→cyan→yellow→red colormap; y-axis spans [0, Total Time] with the simulation filling upward from t = 0; temperature profiles are temporally interpolated between animation frames to eliminate staircase banding; a global colormap scale (tracking the true min/max across the entire run) ensures consistent colors with no mid-run discontinuities
 - **Preset configurations** — six one-click setups covering common physical scenarios (hot/cold walls, insulated slab with source, convective cooling, solid cylinder, hollow cylinder, sphere with convection)
 - **CSV export** — three capture modes: **Current snapshot** (one row per node at the current time, with optional T_ss/q_ss columns when the steady-state overlay is active); **All time steps** (records T and q at every physics step Δt, wide-format output); **Every N seconds** (captures at a user-specified time interval during the run, same wide format). All modes support **spatial subsampling** via a Δx export field (0 = all nodes; otherwise only the nodes nearest to 0, Δx, 2Δx, … are written). Wide-format files use rows = time points, columns = `T_<x>mm` then `q_<x>mm`. All files include a commented metadata header.
 - **Configurable material properties** — specify thermal diffusivity α directly, or derive it from conductivity k, density ρ, and specific heat cₚ
@@ -142,7 +143,7 @@ Open `index.html` in any modern web browser. No build step or server required.
 |---|---|
 | **Temperature T(x, t)** | Main plot; scroll wheel to zoom y-axis, auto-scales to current min/max |
 | **Heat flux q(x, t)** | q = −k ∂T/∂x; blue = transient, gold dashed = steady-state |
-| **Space–time map** | Hovmöller diagram; x-axis = space, y-axis = time (0 at bottom, Total Time at top), color = temperature |
+| **Space–time map** | Hovmöller diagram; x-axis = space, y-axis = time (0 at bottom, Total Time at top), color = temperature; temporally interpolated between frames (no staircase banding); global colormap scale held consistent across the full run |
 
 ### Keyboard shortcuts
 
