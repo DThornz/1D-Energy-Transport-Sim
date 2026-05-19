@@ -1600,15 +1600,19 @@ function drawPlot() {
     drawDot(toX(grid[N-1]), toY(curT[N-1]), '#0b7a6e');
   }
 
-  // Legend
-  const lx = margin.left+10, ly = margin.top+10;
-  ctx.font = '10px "DM Mono", monospace'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#e85555'; ctx.fillRect(lx, ly, 16, 3);
-  ctx.fillStyle = clr.title; ctx.fillText('Current T(t)', lx+22, ly);
+  // Legend — top right
+  const rx = W - margin.right - 8, ly = margin.top + 10;
+  ctx.font = '10px "DM Mono", monospace'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  const lbl1 = 'Current T(t)';
+  ctx.fillStyle = clr.title; ctx.fillText(lbl1, rx, ly);
+  ctx.fillStyle = '#e85555'; ctx.fillRect(rx - ctx.measureText(lbl1).width - 22, ly - 1.5, 16, 3);
   if (showSS && Tss) {
+    const lbl2 = 'Steady State';
+    ctx.fillStyle = clr.title; ctx.fillText(lbl2, rx, ly + 16);
+    const tw2 = ctx.measureText(lbl2).width;
     ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 2; ctx.setLineDash([6,3]);
-    ctx.beginPath(); ctx.moveTo(lx, ly+16); ctx.lineTo(lx+16, ly+16); ctx.stroke();
-    ctx.setLineDash([]); ctx.fillStyle = clr.title; ctx.fillText('Steady State', lx+22, ly+16);
+    ctx.beginPath(); ctx.moveTo(rx - tw2 - 22, ly + 16); ctx.lineTo(rx - tw2 - 6, ly + 16); ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   drawFluxPlot();
@@ -1980,15 +1984,19 @@ function drawFluxPlot() {
   }
   fluxCtx.stroke(); fluxCtx.shadowBlur = 0;
 
-  // Legend
-  const lx = margin.left+8, ly = margin.top+8;
-  fluxCtx.font = '10px "DM Mono", monospace'; fluxCtx.textAlign = 'left'; fluxCtx.textBaseline = 'middle';
-  fluxCtx.fillStyle = '#3b82f6'; fluxCtx.fillRect(lx, ly, 16, 3);
-  fluxCtx.fillStyle = clr.title; fluxCtx.fillText('Heat Flux', lx+22, ly);
+  // Legend — top right
+  const frx = W - margin.right - 8, fly = margin.top + 8;
+  fluxCtx.font = '10px "DM Mono", monospace'; fluxCtx.textAlign = 'right'; fluxCtx.textBaseline = 'middle';
+  const flbl1 = 'Heat Flux';
+  fluxCtx.fillStyle = clr.title; fluxCtx.fillText(flbl1, frx, fly);
+  fluxCtx.fillStyle = '#3b82f6'; fluxCtx.fillRect(frx - fluxCtx.measureText(flbl1).width - 22, fly - 1.5, 16, 3);
   if (Qss) {
+    const flbl2 = 'SS Flux';
+    fluxCtx.fillStyle = clr.title; fluxCtx.fillText(flbl2, frx, fly + 14);
+    const ftw = fluxCtx.measureText(flbl2).width;
     fluxCtx.strokeStyle = '#f59e0b'; fluxCtx.lineWidth = 2; fluxCtx.setLineDash([6,3]);
-    fluxCtx.beginPath(); fluxCtx.moveTo(lx, ly+14); fluxCtx.lineTo(lx+16, ly+14); fluxCtx.stroke();
-    fluxCtx.setLineDash([]); fluxCtx.fillStyle = clr.title; fluxCtx.fillText('SS Flux', lx+22, ly+14);
+    fluxCtx.beginPath(); fluxCtx.moveTo(frx - ftw - 22, fly + 14); fluxCtx.lineTo(frx - ftw - 6, fly + 14); fluxCtx.stroke();
+    fluxCtx.setLineDash([]);
   }
 }
 
