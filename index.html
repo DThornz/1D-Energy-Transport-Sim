@@ -39,10 +39,10 @@
 <div class="hero">
   <div class="hero-kicker">Interactive Computational Heat Transfer</div>
   <h1 class="hero-title">1D Thermal Diffusion<br>Simulator</h1>
-  <p class="hero-sub">A fully interactive finite-difference solver for the one-dimensional heat equation — supporting Cartesian, cylindrical, and spherical coordinates with Dirichlet and Neumann boundary conditions, real-time visualization, and analytical steady-state overlay.</p>
+  <p class="hero-sub">A fully interactive finite-difference solver for the one-dimensional heat equation — supporting Cartesian, cylindrical, and spherical coordinates with Dirichlet, Neumann, and Robin boundary conditions, uniform heat source/sink, real-time visualization, and analytical steady-state overlay.</p>
   <div class="hero-pills">
     <span class="pill">Cartesian · Cylindrical · Spherical</span>
-    <span class="pill">Dirichlet &amp; Neumann BCs</span>
+    <span class="pill">Dirichlet, Neumann &amp; Robin BCs</span>
     <span class="pill">Explicit FD Solver</span>
     <span class="pill">Von Neumann Stability</span>
     <span class="pill">Steady-State Overlay</span>
@@ -385,23 +385,35 @@
         <div class="ctrl-group-label">Boundary Conditions</div>
 
         <div class="bc-sub" id="bcLeftLabel">Left / Inner &nbsp;(x = 0)</div>
-        <div class="ctrl-row" style="margin-bottom:8px">
-          <select class="ctrl-select" id="bcLeftType" style="width:110px" title="Dirichlet = fixed T, Neumann = fixed flux">
+        <div class="ctrl-row" style="margin-bottom:4px">
+          <select class="ctrl-select" id="bcLeftType" style="width:120px" title="Dirichlet = fixed T, Neumann = fixed flux, Robin = convection">
             <option value="dirichlet">Dirichlet (T)</option>
             <option value="neumann">Neumann (q)</option>
+            <option value="robin">Robin (h, T∞)</option>
           </select>
           <input type="number" class="ctrl-num" id="bcLeftValue" value="100" step="1">
           <span class="ctrl-unit" id="bcLeftUnit">°C</span>
         </div>
+        <div class="ctrl-row" id="bcLeftRobinRow" style="display:none; margin-bottom:8px">
+          <span class="ctrl-label-txt">T<sub>∞</sub></span>
+          <input type="number" class="ctrl-num" id="bcLeftTinf" value="20" step="1">
+          <span class="ctrl-unit">°C</span>
+        </div>
 
         <div class="bc-sub" id="bcRightLabel">Right / Outer &nbsp;(x = L)</div>
-        <div class="ctrl-row">
-          <select class="ctrl-select" id="bcRightType" style="width:110px">
+        <div class="ctrl-row" style="margin-bottom:4px">
+          <select class="ctrl-select" id="bcRightType" style="width:120px">
             <option value="dirichlet">Dirichlet (T)</option>
             <option value="neumann">Neumann (q)</option>
+            <option value="robin">Robin (h, T∞)</option>
           </select>
           <input type="number" class="ctrl-num" id="bcRightValue" value="20" step="1">
           <span class="ctrl-unit" id="bcRightUnit">°C</span>
+        </div>
+        <div class="ctrl-row" id="bcRightRobinRow" style="display:none">
+          <span class="ctrl-label-txt">T<sub>∞</sub></span>
+          <input type="number" class="ctrl-num" id="bcRightTinf" value="20" step="1">
+          <span class="ctrl-unit">°C</span>
         </div>
       </div>
 
@@ -413,6 +425,17 @@
           <input type="number" class="ctrl-num" id="initialTemp" value="25" step="1">
           <span class="ctrl-unit">°C</span>
         </div>
+      </div>
+
+      <!-- Heat Source / Sink -->
+      <div class="ctrl-group">
+        <div class="ctrl-group-label">Heat Source / Sink</div>
+        <div class="ctrl-row">
+          <span class="ctrl-label-txt">S</span>
+          <input type="number" class="ctrl-num" id="sourceS" value="0" step="1">
+          <span class="ctrl-unit">°C s⁻¹</span>
+        </div>
+        <div class="ctrl-note">S = Q̇<sub>vol</sub>/(ρc<sub>p</sub>); positive = source, 0 = off</div>
       </div>
 
       <!-- Time Settings -->
@@ -594,10 +617,15 @@ const elBcLType     = document.getElementById('bcLeftType');
 const elBcLVal      = document.getElementById('bcLeftValue');
 const elBcLUnit     = document.getElementById('bcLeftUnit');
 const elBcLLabel    = document.getElementById('bcLeftLabel');
+const elBcLRobinRow = document.getElementById('bcLeftRobinRow');
+const elBcLTinf     = document.getElementById('bcLeftTinf');
 const elBcRType     = document.getElementById('bcRightType');
 const elBcRVal      = document.getElementById('bcRightValue');
 const elBcRUnit     = document.getElementById('bcRightUnit');
 const elBcRLabel    = document.getElementById('bcRightLabel');
+const elBcRRobinRow = document.getElementById('bcRightRobinRow');
+const elBcRTinf     = document.getElementById('bcRightTinf');
+const elSrcS        = document.getElementById('sourceS');
 const elT0          = document.getElementById('initialTemp');
 const elTtotal      = document.getElementById('totalTime');
 const elDt          = document.getElementById('dtInput');
@@ -625,8 +653,9 @@ let L = 100, N = 51, dx = 0, rInner = 10;
 let yMinOvr = null, yMaxOvr = null; // null = auto-scale; set by scroll wheel
 let plotYMin = 0, plotYMax = 500;   // updated each draw, read by scroll handler
 let alpha = 100, kCond = 0.2, rhoV = 0.008, cpV = 0.5;
-let bcLType = 'dirichlet', bcLVal = 100;
-let bcRType = 'dirichlet', bcRVal = 20;
+let bcLType = 'dirichlet', bcLVal = 100, bcLTinf = 20;
+let bcRType = 'dirichlet', bcRVal = 20,  bcRTinf = 20;
+let srcS = 0;
 let T0 = 25, tTotal = 10, dtReq = 0.001;
 
 let grid = null, T = null, Tss = null;
@@ -649,10 +678,13 @@ function readUI() {
     alpha = kCond / (rhoV * cpV);
   }
   bcLType  = elBcLType.value;
-  bcLVal   = parseN(elBcLVal, 0);   // 0 is valid (insulated/symmetry)
+  bcLVal   = parseN(elBcLVal, 0);
+  bcLTinf  = parseN(elBcLTinf, 20);
   bcRType  = elBcRType.value;
-  bcRVal   = parseN(elBcRVal, 20);  // 0 is valid (cold wall)
-  T0       = parseN(elT0, 25);      // 0 °C is valid IC
+  bcRVal   = parseN(elBcRVal, 20);
+  bcRTinf  = parseN(elBcRTinf, 20);
+  srcS     = parseN(elSrcS, 0);
+  T0       = parseN(elT0, 25);
   tTotal   = Math.max(1e-6, parseN(elTtotal, 10));
   dtReq    = Math.max(1e-12, parseN(elDt, 0.001));
 }
@@ -686,8 +718,12 @@ function enforceBCs() {
     elBcRLabel.textContent = isAnnular ? 'Outer  (r = R)'
         : isAxial ? 'Right / Outer  (z = L)' : 'Right / Outer  (x = L)';
   }
-  elBcLUnit.textContent = bcLType === 'dirichlet' ? '°C' : 'W mm⁻²';
-  elBcRUnit.textContent = bcRType === 'dirichlet' ? '°C' : 'W mm⁻²';
+  elBcLUnit.textContent = bcLType === 'dirichlet' ? '°C'
+                        : bcLType === 'robin'     ? 'W mm⁻² °C⁻¹' : 'W mm⁻²';
+  elBcRUnit.textContent = bcRType === 'dirichlet' ? '°C'
+                        : bcRType === 'robin'     ? 'W mm⁻² °C⁻¹' : 'W mm⁻²';
+  elBcLRobinRow.style.display = (bcLType === 'robin' && !needsSymmetry()) ? '' : 'none';
+  elBcRRobinRow.style.display = bcRType === 'robin' ? '' : 'none';
 }
 
 function updateGeomRows() {
@@ -793,24 +829,33 @@ function timeStep(dt) {
   const dx2 = dx * dx;
   const r = alpha * dt / dx2;
 
+  // q_into_left/k: effective flux ratio entering domain at left boundary
+  function leftQ(T0n) {
+    if (bcLType === 'neumann') return bcLVal / kCond;
+    if (bcLType === 'robin')   return bcLVal * (bcLTinf - T0n) / kCond; // h*(T∞-T)/k
+    return 0;
+  }
+  // q_out_right/k: effective flux ratio leaving domain at right boundary
+  function rightQ(TNn) {
+    if (bcRType === 'neumann') return bcRVal / kCond;
+    if (bcRType === 'robin')   return bcRVal * (TNn - bcRTinf) / kCond; // h*(T-T∞)/k
+    return 0;
+  }
+
   // Cartesian or cylindrical-axial
   if (coordSys === 'cartesian' || (coordSys === 'cylindrical' && cylMode === 'axial')) {
     for (let i = 1; i < n - 1; i++) {
       Tnew[i] = Tn[i] + r * (Tn[i+1] - 2*Tn[i] + Tn[i-1]);
     }
-    // Left BC
     if (bcLType === 'dirichlet') {
       Tnew[0] = bcLVal;
     } else {
-      // Ghost: T[-1] = T[1] + 2dx·q/k  (q > 0 → heat into domain from left)
-      Tnew[0] = Tn[0] + 2*r*(Tn[1] - Tn[0] + dx * bcLVal / kCond);
+      Tnew[0] = Tn[0] + 2*r*(Tn[1] - Tn[0] + dx * leftQ(Tn[0]));
     }
-    // Right BC
     if (bcRType === 'dirichlet') {
       Tnew[n-1] = bcRVal;
     } else {
-      // Ghost: T[n] = T[n-2] - 2dx·q/k  (q > 0 → heat out of domain at right)
-      Tnew[n-1] = Tn[n-1] + 2*r*(Tn[n-2] - Tn[n-1] - dx * bcRVal / kCond);
+      Tnew[n-1] = Tn[n-1] + 2*r*(Tn[n-2] - Tn[n-1] - dx * rightQ(Tn[n-1]));
     }
   }
 
@@ -822,23 +867,21 @@ function timeStep(dt) {
       const conv = (alpha * dt / ri) * (Tn[i+1] - Tn[i-1]) / (2*dx);
       Tnew[i] = Tn[i] + diff + conv;
     }
-    // Inner BC
     if (radialMode === 'solid') {
       Tnew[0] = Tn[0] + 4*r*(Tn[1] - Tn[0]);
     } else if (bcLType === 'dirichlet') {
       Tnew[0] = bcLVal;
     } else {
-      const Tg = Tn[1] + 2*dx*bcLVal/kCond;
+      const Tg = Tn[1] + 2*dx*leftQ(Tn[0]);
       const diff = r*(Tg - 2*Tn[0] + Tn[1]);
       const conv = (alpha*dt/grid[0])*(Tn[1]-Tg)/(2*dx);
       Tnew[0] = Tn[0] + diff + conv;
     }
-    // Outer BC
     if (bcRType === 'dirichlet') {
       Tnew[n-1] = bcRVal;
     } else {
       const rn = grid[n-1];
-      const Tgh = Tn[n-2] - 2*dx*bcRVal/kCond;
+      const Tgh = Tn[n-2] - 2*dx*rightQ(Tn[n-1]);
       const diff = r*(Tgh - 2*Tn[n-1] + Tn[n-2]);
       const conv = (alpha*dt/rn)*(Tgh - Tn[n-2])/(2*dx);
       Tnew[n-1] = Tn[n-1] + diff + conv;
@@ -853,31 +896,30 @@ function timeStep(dt) {
       const conv = (2*alpha * dt / ri) * (Tn[i+1] - Tn[i-1]) / (2*dx);
       Tnew[i] = Tn[i] + diff + conv;
     }
-    // Inner BC
     if (radialMode === 'solid') {
       Tnew[0] = Tn[0] + 6*r*(Tn[1] - Tn[0]);
     } else if (bcLType === 'dirichlet') {
       Tnew[0] = bcLVal;
     } else {
-      const Tg = Tn[1] + 2*dx*bcLVal/kCond;
+      const Tg = Tn[1] + 2*dx*leftQ(Tn[0]);
       const diff = r*(Tg - 2*Tn[0] + Tn[1]);
       const conv = (2*alpha*dt/grid[0])*(Tn[1]-Tg)/(2*dx);
       Tnew[0] = Tn[0] + diff + conv;
     }
-    // Outer BC
     if (bcRType === 'dirichlet') {
       Tnew[n-1] = bcRVal;
     } else {
       const rn = grid[n-1];
-      const Tgh = Tn[n-2] - 2*dx*bcRVal/kCond;
+      const Tgh = Tn[n-2] - 2*dx*rightQ(Tn[n-1]);
       const diff = r*(Tgh - 2*Tn[n-1] + Tn[n-2]);
       const conv = (2*alpha*dt/rn)*(Tgh - Tn[n-2])/(2*dx);
       Tnew[n-1] = Tn[n-1] + diff + conv;
     }
   }
 
-  // Copy back; re-enforce Dirichlet to prevent drift
+  // Copy back; apply source; re-enforce Dirichlet to prevent drift
   for (let i = 0; i < n; i++) T[i] = Tnew[i];
+  if (srcS !== 0) for (let i = 0; i < n; i++) T[i] += srcS * dt;
   applyDirichlet(T);
 }
 
@@ -887,46 +929,72 @@ function solveSS() {
   const a = new Float64Array(n), b = new Float64Array(n),
         c = new Float64Array(n), d = new Float64Array(n);
 
+  // Source term RHS: ∇²T = -S/α → each interior row gets d = -(S/α)·dx²
+  const srcRHS = (srcS !== 0 && alpha > 0) ? -(srcS / alpha) * dx * dx : 0;
+
+  // Helpers for Robin BC rows (Robin: -k∂T/∂n = h(T-T∞))
+  function ssLeftRow() {
+    if (bcLType === 'dirichlet') return { b0:1,  c0:0, d0:bcLVal };
+    if (bcLType === 'neumann')   return { b0:-2, c0:2, d0:-2*dx*bcLVal/kCond };
+    // Robin: b0 = -(1+dx·h/k), c0 = 1, d0 = -(dx·h/k)·T∞
+    const hk = bcLVal * dx / kCond;
+    return { b0:-(1+hk), c0:1, d0:-hk*bcLTinf };
+  }
+  function ssRightRow() {
+    if (bcRType === 'dirichlet') return { a1:0, b1:1, d1:bcRVal };
+    if (bcRType === 'neumann')   return { a1:2, b1:-2, d1:2*dx*bcRVal/kCond };
+    // Robin: a1 = 1, b1 = -(1+dx·h/k), d1 = -(dx·h/k)·T∞
+    const hk = bcRVal * dx / kCond;
+    return { a1:1, b1:-(1+hk), d1:-hk*bcRTinf };
+  }
+  function ssRightRowRadial() {
+    // Simplified (1st-order) outer BC used by existing cylindrical/spherical SS
+    if (bcRType === 'dirichlet') return { a1:0, b1:1, d1:bcRVal };
+    if (bcRType === 'neumann')   return { a1:1, b1:-1, d1:dx*bcRVal/kCond };
+    const hk = bcRVal * dx / kCond;
+    return { a1:1, b1:-(1+hk), d1:-hk*bcRTinf };
+  }
+
   if (coordSys === 'cartesian' || (coordSys === 'cylindrical' && cylMode === 'axial')) {
-    for (let i = 1; i < n-1; i++) { a[i]=1; b[i]=-2; c[i]=1; d[i]=0; }
-    // Left
-    if (bcLType === 'dirichlet') { b[0]=1; c[0]=0; d[0]=bcLVal; }
-    else { b[0]=-2; c[0]=2; d[0]=-2*dx*bcLVal/kCond; }
-    // Right
-    if (bcRType === 'dirichlet') { a[n-1]=0; b[n-1]=1; d[n-1]=bcRVal; }
-    else { a[n-1]=2; b[n-1]=-2; d[n-1]=2*dx*bcRVal/kCond; }
+    for (let i = 1; i < n-1; i++) { a[i]=1; b[i]=-2; c[i]=1; d[i]=srcRHS; }
+    const L0 = ssLeftRow();  b[0]=L0.b0; c[0]=L0.c0; d[0]=L0.d0;
+    const R0 = ssRightRow(); a[n-1]=R0.a1; b[n-1]=R0.b1; d[n-1]=R0.d1;
 
   } else if (coordSys === 'cylindrical' && cylMode === 'radial') {
     for (let i = 1; i < n-1; i++) {
       const ri = grid[i], s = dx/(2*ri);
-      a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=0;
+      a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=srcRHS;
     }
     if (radialMode === 'solid') {
       b[0]=-4; c[0]=4; d[0]=0;
     } else {
-      // Annular inner BC: ghost-point substitution into cylindrical stencil at r=r_inner
       const s0 = dx/(2*grid[0]);
       if (bcLType === 'dirichlet') { b[0]=1; c[0]=0; d[0]=bcLVal; }
-      else { b[0]=-2; c[0]=2; d[0]=-(1-s0)*2*dx*bcLVal/kCond; }
+      else if (bcLType === 'neumann') { b[0]=-2; c[0]=2; d[0]=-(1-s0)*2*dx*bcLVal/kCond; }
+      else { // Robin
+        const hk = bcLVal * dx / kCond;
+        b[0] = -(2 + (1-s0)*2*hk); c[0] = 2; d[0] = -(1-s0)*2*hk*bcLTinf;
+      }
     }
-    if (bcRType === 'dirichlet') { a[n-1]=0; b[n-1]=1; c[n-1]=0; d[n-1]=bcRVal; }
-    else { a[n-1]=1; b[n-1]=-1; c[n-1]=0; d[n-1]=dx*bcRVal/kCond; }
+    const RR = ssRightRowRadial(); a[n-1]=RR.a1; b[n-1]=RR.b1; c[n-1]=0; d[n-1]=RR.d1;
 
   } else { // spherical
     for (let i = 1; i < n-1; i++) {
       const ri = grid[i], s = dx/ri;
-      a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=0;
+      a[i]=1-s; b[i]=-2; c[i]=1+s; d[i]=srcRHS;
     }
     if (radialMode === 'solid') {
       b[0]=-6; c[0]=6; d[0]=0;
     } else {
-      // Annular inner BC: ghost-point substitution into spherical stencil at r=r_inner
       const s0 = dx/grid[0];
       if (bcLType === 'dirichlet') { b[0]=1; c[0]=0; d[0]=bcLVal; }
-      else { b[0]=-2; c[0]=2; d[0]=-(1-s0)*2*dx*bcLVal/kCond; }
+      else if (bcLType === 'neumann') { b[0]=-2; c[0]=2; d[0]=-(1-s0)*2*dx*bcLVal/kCond; }
+      else { // Robin
+        const hk = bcLVal * dx / kCond;
+        b[0] = -(2 + (1-s0)*2*hk); c[0] = 2; d[0] = -(1-s0)*2*hk*bcLTinf;
+      }
     }
-    if (bcRType === 'dirichlet') { a[n-1]=0; b[n-1]=1; c[n-1]=0; d[n-1]=bcRVal; }
-    else { a[n-1]=1; b[n-1]=-1; c[n-1]=0; d[n-1]=dx*bcRVal/kCond; }
+    const RS = ssRightRowRadial(); a[n-1]=RS.a1; b[n-1]=RS.b1; c[n-1]=0; d[n-1]=RS.d1;
   }
 
   // Forward sweep — guard against near-zero pivot (singular = pure Neumann problem)
@@ -1267,7 +1335,8 @@ elNpts.addEventListener('input', onGridChange);
 
 function updateMatMode() {
   const isAlpha = elMatMode.value === 'alpha';
-  const needsK  = elBcLType.value === 'neumann' || elBcRType.value === 'neumann';
+  const needsK  = elBcLType.value === 'neumann' || elBcRType.value === 'neumann'
+               || elBcLType.value === 'robin'   || elBcRType.value === 'robin';
   document.getElementById('rowAlpha').style.display     = isAlpha ? '' : 'none';
   document.getElementById('rowK').style.display         = (!isAlpha || needsK) ? '' : 'none';
   document.getElementById('rowRho').style.display       = isAlpha ? 'none' : '';
@@ -1294,13 +1363,13 @@ function onBCChange() {
   readUI(); enforceBCs();
   updateMatMode();
   Tss = null; showSS = false;
-  elBcLUnit.textContent = bcLType === 'dirichlet' ? '°C' : 'W mm⁻²';
-  elBcRUnit.textContent = bcRType === 'dirichlet' ? '°C' : 'W mm⁻²';
   if (!running) { initT(); updateStatusDisplay(); }
   drawPlot();
 }
 [elBcLType, elBcLVal, elBcRType, elBcRVal].forEach(el => el.addEventListener('change', onBCChange));
-[elBcLVal, elBcRVal].forEach(el => el.addEventListener('input', onBCChange));
+[elBcLVal, elBcLTinf, elBcRVal, elBcRTinf].forEach(el => el.addEventListener('input', onBCChange));
+
+elSrcS.addEventListener('input', () => { readUI(); if (!running) { initT(); updateStatusDisplay(); } drawPlot(); });
 
 elT0.addEventListener('input', () => {
   readUI();

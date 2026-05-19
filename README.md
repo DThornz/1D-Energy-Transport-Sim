@@ -10,7 +10,8 @@ An interactive browser-based solver for the one-dimensional heat (thermal diffus
 
 - **Three coordinate systems** — Cartesian (plane wall/slab), cylindrical radial (rod/pipe), cylindrical axial (same as Cartesian), and spherical radial (sphere/droplet)
 - **Solid and hollow/annular geometry modes** — radial geometries (cylindrical and spherical) can be run as solid (r = 0 → R, inner symmetry enforced) or hollow/annular (r₀ → R, both boundaries fully free), enabling logarithmic and hyperbolic steady-state profiles
-- **Full boundary condition support** — independent Dirichlet (fixed temperature) or Neumann (fixed heat flux) conditions at each boundary; symmetry at r = 0 automatically enforced in solid mode
+- **Full boundary condition support** — independent Dirichlet (fixed temperature), Neumann (fixed heat flux), or Robin (convective: −k∂T/∂n = h(T − T∞)) conditions at each boundary; symmetry at r = 0 automatically enforced in solid mode
+- **Uniform heat source / sink** — specify a volumetric source rate S (°C s⁻¹ = Q̇_vol/(ρcₚ)) applied to every interior node; affects both transient evolution and the analytical steady-state solution (parabolic SS profiles when S ≠ 0)
 - **Real-time simulation** — explicit forward-Euler / central-difference finite difference scheme with per-frame canvas rendering
 - **Von Neumann stability enforcement** — maximum stable Δt computed automatically for each geometry; time step capped with a visual warning when the user-requested value would cause instability
 - **Analytical steady-state overlay** — exact steady-state profile solved via the Thomas algorithm (O(N) tridiagonal solver) and rendered as a dashed overlay
@@ -24,10 +25,10 @@ An interactive browser-based solver for the one-dimensional heat (thermal diffus
 
 ### Governing Equation
 
-The simulator solves the unsteady heat conduction equation under the assumption of constant, isotropic thermal properties and no internal heat generation:
+The simulator solves the unsteady heat conduction equation with constant, isotropic thermal properties and an optional uniform volumetric heat source:
 
 ```
-∂T/∂t = α ∇²T      where α = k / (ρ cₚ)
+∂T/∂t = α ∇²T + S      where α = k / (ρ cₚ),  S = Q̇_vol / (ρ cₚ)  [°C s⁻¹]
 ```
 
 In one spatial dimension the Laplacian takes the following coordinate-specific forms:
@@ -43,6 +44,7 @@ In one spatial dimension the Laplacian takes the following coordinate-specific f
 
 - **Dirichlet** — prescribed temperature: T|_Γ = T_w
 - **Neumann** — prescribed heat flux: −k (∂T/∂n)|_Γ = q (W mm⁻²; q > 0 out of domain at right, into domain at left)
+- **Robin** — convective BC: −k (∂T/∂n)|_Γ = h (T − T∞) (W mm⁻²; h ≥ 0 is the convection coefficient in W mm⁻² °C⁻¹, T∞ is the ambient temperature). Implemented via second-order ghost-point substitution.
 - **Symmetry** — Neumann q = 0 is automatically applied at r = 0 for all solid radial geometries to satisfy ∂T/∂r|_{r=0} = 0
 
 ### Hollow / Annular Domains
@@ -103,7 +105,8 @@ Open `index.html` in any modern web browser. No build step or server required.
 | **Inner r₀** | Inner radius for annular/hollow mode (mm) |
 | **Length / Grid points** | Set domain size and spatial resolution |
 | **α, k, ρ, cₚ** | Material thermal properties (α overrides the computed value only if changed independently) |
-| **BC Type + Value** | Dirichlet (°C) or Neumann (W mm⁻²) at each boundary |
+| **BC Type + Value** | Dirichlet (°C), Neumann (W mm⁻²), or Robin (h in W mm⁻² °C⁻¹ + T∞ in °C) at each boundary |
+| **S (source/sink)** | Uniform volumetric source rate in °C s⁻¹; S = Q̇_vol/(ρcₚ); positive = heating, 0 = off |
 | **T₀** | Uniform initial temperature |
 | **Δt** | Requested time step (automatically capped at the stability limit) |
 | **Run / Pause** | Start or pause the simulation |
