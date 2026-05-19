@@ -524,6 +524,25 @@
         </div>
       </div>
 
+      <!-- Data Export -->
+      <div class="ctrl-group">
+        <div class="ctrl-group-label">Data Export</div>
+        <div class="ctrl-row">
+          <span class="ctrl-label-txt">Mode</span>
+          <select class="ctrl-select" id="exportMode" style="flex:1">
+            <option value="current">Current snapshot</option>
+            <option value="frames">All frames</option>
+            <option value="interval">Every N seconds</option>
+          </select>
+        </div>
+        <div class="ctrl-row" id="exportIntervalRow" style="display:none">
+          <span class="ctrl-label-txt">Interval</span>
+          <input type="number" class="ctrl-num" id="exportInterval" value="1" step="0.1" min="0.001">
+          <span class="ctrl-unit">s</span>
+        </div>
+        <div class="ctrl-note" id="exportCountNote">—</div>
+      </div>
+
       <!-- Buttons -->
       <div class="sim-btns" style="margin-bottom:6px">
         <button class="btn-sim btn-run" id="btnRun">▶ Run</button>
@@ -725,9 +744,13 @@ const elDtMax       = document.getElementById('dtMaxDisplay');
 const elBtnRun      = document.getElementById('btnRun');
 const elBtnPause    = document.getElementById('btnPause');
 const elBtnReset    = document.getElementById('btnReset');
-const elBtnSS       = document.getElementById('btnSteadyState');
-const elBtnClearSS  = document.getElementById('btnClearSS');
-const elBtnExport   = document.getElementById('btnExportCSV');
+const elBtnSS         = document.getElementById('btnSteadyState');
+const elBtnClearSS    = document.getElementById('btnClearSS');
+const elBtnExport     = document.getElementById('btnExportCSV');
+const elExportMode    = document.getElementById('exportMode');
+const elExportItvRow  = document.getElementById('exportIntervalRow');
+const elExportItv     = document.getElementById('exportInterval');
+const elExportCount   = document.getElementById('exportCountNote');
 const elStatusDot   = document.getElementById('statusDot');
 const elStatusLbl   = document.getElementById('statusLabel');
 const elSimTime     = document.getElementById('simTimeDisplay');
@@ -753,6 +776,10 @@ let T0 = 25, tTotal = 10, dtReq = 0.001;
 let icType = 'uniform';
 let icTleft = 100, icTright = 20, icStepPos = 50;
 let icGbg = 20, icGamp = 80, icGctr = 50, icGwid = 15;
+
+// CSV export buffer
+let csvBuffer    = [];   // [{ t, T: Float64Array, Q: Float64Array }]
+let csvNextTime  = 0;    // next scheduled snapshot (interval mode)
 
 let grid = null, T = null, Tss = null;
 let showSS = false, simTime = 0, step = 0;
@@ -1249,8 +1276,19 @@ function rafLoop(ts) {
 
   updateStatusDisplay(); // once per frame, not per step
   drawPlot();            // sets plotYMin/plotYMax, draws temperature + flux
-  hmAppendRow();         // snapshot current T into buffer (uses fresh color scale)
+  hmAppendRow();         // snapshot current T into Hovmöller buffer
   drawHovmoller();
+  // CSV buffer capture
+  const expMode = elExportMode.value;
+  if (expMode === 'frames') {
+    csvCaptureSnapshot();
+  } else if (expMode === 'interval') {
+    const itv = Math.max(1e-9, parseFloat(elExportItv.value) || 1);
+    if (simTime >= csvNextTime) {
+      csvCaptureSnapshot();
+      csvNextTime = Math.floor(simTime / itv + 1) * itv;
+    }
+  }
   if (simTime >= tTotal) { finish(); return; }
   rafId = requestAnimationFrame(rafLoop);
 }
@@ -1276,7 +1314,7 @@ function startSim() {
   readUI(); enforceBCs(); buildGrid(); initT(); updateDtDisplay();
   running = true; paused = false; simTime = 0; step = 0;
   showSS = false; Tss = null;
-  hmInit();
+  hmInit(); csvResetBuffer();
   elBtnRun.textContent = '⟳ Restart';
   elBtnPause.disabled  = false;
   elBtnPause.textContent = '⏸ Pause';
@@ -1301,7 +1339,7 @@ function resetSim() {
   yMinOvr = null; yMaxOvr = null;
   readUI(); enforceBCs(); buildGrid(); initT(); updateDtDisplay();
   showSS = false; Tss = null;
-  hmInit();
+  hmInit(); csvResetBuffer();
   elBtnRun.textContent = '▶ Run';
   elBtnPause.disabled  = true;
   elBtnPause.textContent = '⏸ Pause';
@@ -1883,49 +1921,89 @@ function drawFluxPlot() {
 }
 
 // ── CSV export ───────────────────────────────────────────
+function csvMetaHeader() {
+  const ts = new Date().toISOString().replace('T',' ').slice(0,19);
+  let m = `# 1D Energy Transport Simulator — exported ${ts}\n`;
+  m += `# Coordinate: ${coordLabel()}`;
+  if (isRadialGeom()) m += `, ${radialMode} mode`;
+  m += `\n# Total time: ${tTotal} s\n`;
+  m += `# alpha=${alpha} mm2/s  k=${kCond} W/mm/C  S=${srcS} C/s\n`;
+  m += `# Left BC: ${bcLType} val=${bcLVal}`;
+  if (bcLType === 'robin' || bcLType === 'radiation') m += ` Tinf=${bcLTinf}`;
+  m += `\n# Right BC: ${bcRType} val=${bcRVal}`;
+  if (bcRType === 'robin' || bcRType === 'radiation') m += ` Tinf=${bcRTinf}`;
+  m += '\n';
+  return m;
+}
+
+function csvCaptureSnapshot() {
+  if (!T || !grid) return;
+  csvBuffer.push({ t: simTime, T: T.slice(), Q: computeFlux(T) });
+  updateExportCount();
+}
+
+function updateExportCount() {
+  const mode = elExportMode.value;
+  if (mode === 'current') {
+    elExportCount.textContent = 'Exports the current frame on click.';
+  } else {
+    const n = csvBuffer.length;
+    elExportCount.textContent = n === 0 ? 'No snapshots yet — run the simulation.'
+      : `${n} snapshot${n===1?'':'s'} collected (${(n * N * 2 * 8 / 1024).toFixed(0)} KB est.)`;
+  }
+}
+
 function exportCSV() {
   if (!T || !grid) return;
-  const Q    = computeFlux(T);
-  const Qss  = showSS && Tss ? computeFlux(Tss) : null;
-
+  const mode = elExportMode.value;
   const xLbl = coordSys === 'cylindrical' && cylMode === 'axial' ? 'z_mm'
              : coordSys === 'cartesian' ? 'x_mm' : 'r_mm';
+  const meta = csvMetaHeader();
 
-  // Header
-  let header = `${xLbl},T_C,q_W_per_mm2`;
-  if (Tss) header += ',T_ss_C,q_ss_W_per_mm2';
-  header += '\n';
+  if (mode === 'current') {
+    // Single snapshot — original behaviour
+    const Q   = computeFlux(T);
+    const Qss = showSS && Tss ? computeFlux(Tss) : null;
+    let header = `${xLbl},T_C,q_W_per_mm2`;
+    if (Tss) header += ',T_ss_C,q_ss_W_per_mm2';
+    header += '\n';
+    const rows = [];
+    for (let i = 0; i < N; i++) {
+      let row = `${grid[i].toPrecision(8)},${T[i].toPrecision(8)},${Q[i].toPrecision(8)}`;
+      if (Tss) row += `,${Tss[i].toPrecision(8)},${Qss[i].toPrecision(8)}`;
+      rows.push(row);
+    }
+    triggerDownload(meta + header + rows.join('\n') + '\n',
+                    `thermal_t${simTime.toPrecision(4)}s.csv`);
 
-  // Metadata block
-  const coordLbl = coordLabel();
-  const ts = new Date().toISOString().replace('T',' ').slice(0,19);
-  let meta = `# 1D Energy Transport Simulator — exported ${ts}\n`;
-  meta += `# Coordinate: ${coordLbl}`;
-  if (isRadialGeom()) meta += `, ${radialMode} mode`;
-  meta += `\n# Sim time: ${simTime.toPrecision(6)} s  |  Total time: ${tTotal} s\n`;
-  meta += `# alpha=${alpha} mm2/s  k=${kCond} W/mm/C\n`;
-  meta += `# Left BC: ${bcLType} val=${bcLVal}`;
-  if (bcLType === 'robin' || bcLType === 'radiation') meta += ` Tinf=${bcLTinf}`;
-  meta += `\n# Right BC: ${bcRType} val=${bcRVal}`;
-  if (bcRType === 'robin' || bcRType === 'radiation') meta += ` Tinf=${bcRTinf}`;
-  meta += `\n# Source S=${srcS} C/s\n`;
-
-  // Data rows
-  const rows = [];
-  for (let i = 0; i < N; i++) {
-    let row = `${grid[i].toPrecision(8)},${T[i].toPrecision(8)},${Q[i].toPrecision(8)}`;
-    if (Tss) row += `,${Tss[i].toPrecision(8)},${Qss[i].toPrecision(8)}`;
-    rows.push(row);
+  } else {
+    // Multi-snapshot (frames or interval)
+    if (csvBuffer.length === 0) { updateExportCount(); return; }
+    const header = `t_s,${xLbl},T_C,q_W_per_mm2\n`;
+    const rows = [];
+    for (const snap of csvBuffer) {
+      for (let i = 0; i < N; i++) {
+        rows.push(`${snap.t.toPrecision(8)},${grid[i].toPrecision(8)},${snap.T[i].toPrecision(8)},${snap.Q[i].toPrecision(8)}`);
+      }
+    }
+    const label = mode === 'frames' ? 'allframes' : `every${elExportItv.value}s`;
+    triggerDownload(meta + header + rows.join('\n') + '\n',
+                    `thermal_${label}_${csvBuffer.length}snaps.csv`);
   }
+}
 
-  const csv = meta + header + rows.join('\n') + '\n';
-  const blob = new Blob([csv], { type: 'text/csv' });
+function triggerDownload(text, filename) {
+  const blob = new Blob([text], { type: 'text/csv' });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement('a');
-  a.href     = url;
-  a.download = `thermal_t${simTime.toPrecision(4)}s.csv`;
-  a.click();
+  a.href = url; a.download = filename; a.click();
   URL.revokeObjectURL(url);
+}
+
+function csvResetBuffer() {
+  csvBuffer = [];
+  csvNextTime = 0;
+  updateExportCount();
 }
 
 // ── Presets ──────────────────────────────────────────────
@@ -2060,6 +2138,11 @@ elBtnReset.addEventListener('click', resetSim);
 elBtnSS.addEventListener('click', () => showSS ? clearSSOverlay() : showSSOverlay());
 elBtnClearSS.addEventListener('click', clearSSOverlay);
 elBtnExport.addEventListener('click', exportCSV);
+elExportMode.addEventListener('change', () => {
+  elExportItvRow.style.display = elExportMode.value === 'interval' ? '' : 'none';
+  updateExportCount();
+});
+elExportItv.addEventListener('input', updateExportCount);
 
 function onCoordChange() {
   readUI(); enforceBCs(); updateGeomRows(); buildGrid(); initT();
@@ -2203,6 +2286,7 @@ updateDtDisplay();
 updateStatusDisplay();
 setStatus('stopped', 'Idle');
 elCoordDisp.textContent = coordLabel();
+updateExportCount();
 drawPlot();
 drawHovmoller();
 
