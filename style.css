@@ -106,7 +106,7 @@ body.dark-mode .katex{color:inherit}
 .sim-status .dot.running{background:#4ade80}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
 
-.sim-body{display:grid;grid-template-columns:390px 1fr;height:1320px;overflow:hidden}
+.sim-body{display:grid;grid-template-columns:390px 1fr;height:1350px;overflow:hidden}
 
 /* Controls panel */
 .sim-controls{padding:14px 16px 16px;border-right:1px solid var(--border);background:var(--bg3);overflow-y:auto;overflow-x:hidden;height:100%;box-sizing:border-box;scrollbar-width:thin;scrollbar-color:var(--border2) transparent}
