@@ -531,7 +531,7 @@
           <span class="ctrl-label-txt">Time mode</span>
           <select class="ctrl-select" id="exportMode" style="flex:1">
             <option value="current">Current snapshot</option>
-            <option value="frames">All frames</option>
+            <option value="frames">All time steps</option>
             <option value="interval">Every N seconds</option>
           </select>
         </div>
@@ -1280,8 +1280,10 @@ function rafLoop(ts) {
     if (use <= 0) break;
     advance(use);
     batchCount++;
-    // Interval capture: check after every physics step so fast batches don't skip snapshots
-    if (expMode === 'interval' && simTime >= csvNextTime) {
+    // Capture inside batch so no steps are skipped regardless of frame budget
+    if (expMode === 'frames') {
+      csvCaptureSnapshot();
+    } else if (expMode === 'interval' && simTime >= csvNextTime) {
       csvCaptureSnapshot();
       csvNextTime = (Math.floor(simTime / itv) + 1) * itv;
     }
@@ -1292,7 +1294,6 @@ function rafLoop(ts) {
   drawPlot();            // sets plotYMin/plotYMax, draws temperature + flux
   hmAppendRow();         // snapshot current T into Hovmöller buffer
   drawHovmoller();
-  if (expMode === 'frames') csvCaptureSnapshot();
   if (simTime >= tTotal) { finish(); return; }
   rafId = requestAnimationFrame(rafLoop);
 }
@@ -1971,6 +1972,10 @@ function updateExportCount() {
   const xn = getSpatialIndices().length;
   if (mode === 'current') {
     elExportCount.textContent = `Exports current frame (${xn} spatial nodes) on click.`;
+  } else if (mode === 'frames' && csvBuffer.length === 0) {
+    const estSteps = Math.round(tTotal / effectiveDt());
+    const estKB = (estSteps * xn * 2 * 8 / 1024).toFixed(0);
+    elExportCount.textContent = `Will record every physics step (~${estSteps} rows, ~${estKB} KB).`;
   } else {
     const n = csvBuffer.length;
     elExportCount.textContent = n === 0 ? 'No snapshots yet — run the simulation.'
@@ -2016,7 +2021,7 @@ function exportCSV() {
       const qVals = xi.map(i => snap.Q[i].toPrecision(8)).join(',');
       rows.push(`${snap.t.toPrecision(8)},${tVals},${qVals}`);
     }
-    const label = mode === 'frames' ? 'allframes' : `every${elExportItv.value}s`;
+    const label = mode === 'frames' ? 'allsteps' : `every${elExportItv.value}s`;
     triggerDownload(meta + header + rows.join('\n') + '\n',
                     `thermal_${label}_${csvBuffer.length}snaps.csv`);
   }
