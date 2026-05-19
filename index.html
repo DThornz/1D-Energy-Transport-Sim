@@ -2038,16 +2038,19 @@ function csvCaptureSnapshot() {
 function updateExportCount() {
   const mode = elExportMode.value;
   const xn = getSpatialIndices().length;
+  const fmtSize = bytes => {
+    const kb = bytes / 1024;
+    return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${kb.toFixed(0)} KB`;
+  };
   if (mode === 'current') {
     elExportCount.textContent = `Exports current frame (${xn} spatial nodes) on click.`;
   } else if (mode === 'frames' && csvBuffer.length === 0) {
     const estSteps = Math.round(tTotal / effectiveDt());
-    const estKB = (estSteps * xn * 2 * 8 / 1024).toFixed(0);
-    elExportCount.textContent = `Will record every physics step (~${estSteps} rows, ~${estKB} KB).`;
+    elExportCount.textContent = `Will record every physics step (~${estSteps} rows, ~${fmtSize(estSteps * xn * 2 * 8)}).`;
   } else {
     const n = csvBuffer.length;
     elExportCount.textContent = n === 0 ? 'No snapshots yet — run the simulation.'
-      : `${n} snapshot${n===1?'':'s'} × ${xn} nodes (${(n * xn * 2 * 8 / 1024).toFixed(0)} KB est.)`;
+      : `${n} snapshot${n===1?'':'s'} × ${xn} nodes (${fmtSize(n * xn * 2 * 8)} est.)`;
   }
 }
 
